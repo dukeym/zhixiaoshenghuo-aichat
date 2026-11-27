@@ -27,6 +27,8 @@ COMMANDS = {
     "/today": "查看今天日期",
     "/search 内容": "强制联网搜索指定内容",
     "/weather": "查询邯郸今天和明天天气",
+    "/weather day 7": "查询未来 7 天天气",
+    "/weather date 11.22": "查询指定日期天气",
     "/weather hourly": "查询未来 12 小时天气",
     "/price 内容": "查询商品或服务的当前价格",
     "/task HH:MM 内容": "添加一次性任务",
@@ -94,6 +96,16 @@ class AIService:
 
         if command == "/weather hourly" or "小时天气" in raw_text:
             return self.weather.hourly_forecast()
+
+        if command.startswith("/weather day "):
+            try:
+                days = int(raw_text.split(None, 2)[2])
+            except (ValueError, IndexError):
+                return "用法：/weather day 7（查询未来 1 到 16 天）"
+            return self.weather.forecast_days(days)
+
+        if command.startswith("/weather date "):
+            return self.weather.forecast_date(raw_text.split(None, 2)[2].strip())
 
         if command == "/weather" or command.startswith("/weather "):
             return self.weather.forecast()

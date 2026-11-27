@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -38,20 +39,7 @@ class WeatherService:
         if not location:
             return "天气查询失败：找不到地区。"
 
-        response = requests.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": location["latitude"],
-                "longitude": location["longitude"],
-                "current": "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
-                "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-                "forecast_days": 2,
-                "timezone": "Asia/Shanghai",
-            },
-            timeout=config.WEATHER_TIMEOUT,
-        )
-        response.raise_for_status()
-        data = response.json()
+        data = self._daily_data(location, 2, include_current=True)
         current = data.get("current", {})
         daily = data.get("daily", {})
         dates = daily.get("time", [])
@@ -75,6 +63,69 @@ class WeatherService:
                 f"{low}~{high}°C，降水概率 {rain}%"
             )
         return "\n".join(lines)
+
+    def forecast_days(self, days: int) -> str:
+        if days < 1 or days > 16:
+            return "天气预报天数只能是 1 到 16 天。"
+        location = self._geocode(config.WEATHER_LOCATION)
+        if not location:
+            return "天气查询失败：找不到地区。"
+        data = self._daily_data(location, days)
+        return self._format_daily(data, f"未来 {days} 天天气")
+
+    def forecast_date(self, date_text: str) -> str:
+        try:
+            target = datetime.strptime(date_text, "%m.%d").replace(
+                year=datetime.now(ZoneInfo("Asia/Shanghai")).year
+            ).date()
+        except ValueError:
+            return "日期格式不正确，请使用 /weather date 11.22。"
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        offset = (target - today).days
+        if offset < 0:
+            return "只能查询今天或未来日期的天气。"
+        if offset > 15:
+            return "天气服务最多只能查询未来 16 天。"
+        location = self._geocode(config.WEATHER_LOCATION)
+        if not location:
+            return "天气查询失败：找不到地区。"
+        data = self._daily_data(location, offset + 1)
+        daily = data.get("daily", {})
+        index = daily.get("time", []).index(target.isoformat())
+        return self._format_daily_item(daily, index, f"{config.WEATHER_LOCATION} {target}天气")
+
+    def _daily_data(self, location, forecast_days, include_current=False):
+        params = {
+            "latitude": location["latitude"],
+            "longitude": location["longitude"],
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "forecast_days": forecast_days,
+            "timezone": "Asia/Shanghai",
+        }
+        if include_current:
+            params["current"] = "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+        response = requests.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params=params,
+            timeout=config.WEATHER_TIMEOUT,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def _format_daily(self, data, title):
+        daily = data.get("daily", {})
+        lines = [f"{config.WEATHER_LOCATION}{title}"]
+        for index, date_text in enumerate(daily.get("time", [])):
+            lines.append(self._format_daily_item(daily, index, date_text))
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_daily_item(daily, index, label):
+        code = daily.get("weather_code", [])[index]
+        low = daily.get("temperature_2m_min", [])[index]
+        high = daily.get("temperature_2m_max", [])[index]
+        rain = daily.get("precipitation_probability_max", [])[index]
+        return f"{label}：{WEATHER_CODES.get(code, '未知天气')}，{low}~{high}°C，降水概率 {rain}%"
 
     def hourly_forecast(self) -> str:
         location = self._geocode(config.WEATHER_LOCATION)
