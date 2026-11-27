@@ -40,6 +40,44 @@ COMMANDS = {
     "/stats": "查看聊天和宠物统计",
 }
 
+MODULE_HELP = {
+    "/task help": (
+        "任务命令：\n"
+        "/task HH:MM 内容：添加一次性任务\n"
+        "每天 07:30 背单词：添加每天任务\n"
+        "每周 08:00 整理书包：添加每周任务\n"
+        "/task list：查看任务编号\n"
+        "/task cancel 编号：取消任务\n"
+        "/task pause 编号：暂停任务\n"
+        "/task resume 编号：恢复任务"
+    ),
+    "/weather help": (
+        "天气命令：\n"
+        "/weather：查看今天和明天天气\n"
+        "/weather day 7：查看未来 7 天天气，最多 16 天\n"
+        "/weather date 11.22：查看指定日期天气\n"
+        "/weather hourly：查看未来 12 小时天气"
+    ),
+    "/m help": (
+        "消息转发命令：\n"
+        "/mset 名称：绑定当天的联系人和 ntfy 主题\n"
+        "/mset：查看当前联系人\n"
+        "/mset off：关闭当前联系人通道\n"
+        "/m 消息内容：发送消息给当前联系人"
+    ),
+    "/mset help": (
+        "联系人管理：\n"
+        "/mset abc：绑定主题 abc，监听当天消息\n"
+        "/mset：查看当前联系人\n"
+        "/mset off：关闭监听\n"
+        "消息正文会自动按 150 字限制拆分。"
+    ),
+    "/search help": "/search 内容：强制联网搜索指定内容。",
+    "/price help": "/price 内容：搜索商品或服务的当前价格。",
+    "/model help": "/model：查看当前模型。\n/switch deepseek\n/switch xiaomimimo",
+    "/stats help": "/stats：查看聊天消息数量和电子宠物统计。",
+}
+
 
 class AIService:
     """负责构建上下文并调用 DeepSeek。"""
@@ -68,6 +106,24 @@ class AIService:
 
         raw_text = message["messageContent"].strip()
         command = raw_text.lower()
+
+        if command == "/help" or command.startswith("/help "):
+            target = command.split(None, 1)[1] if " " in command else ""
+            if target:
+                return MODULE_HELP.get(
+                    f"/{target} help",
+                    "没有这个模块的帮助。可用：task、weather、m、mset、search、price、model、stats、pet。",
+                )
+            lines = ["可用命令（输入对应的 help 查看详细用法）："]
+            lines.extend(
+                f"{name}：{description}"
+                for name, description in COMMANDS.items()
+            )
+            lines.append("\n例如：/task help、/weather help、/m help")
+            return "\n".join(lines)
+
+        if command in MODULE_HELP:
+            return MODULE_HELP[command]
 
         if self.pending_clear:
             if command in {"y", "yes"}:
