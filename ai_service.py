@@ -29,7 +29,11 @@ COMMANDS = {
     "/weather": "查询邯郸今天和明天天气",
     "/weather hourly": "查询未来 12 小时天气",
     "/price 内容": "查询商品或服务的当前价格",
-    "/remind HH:MM 内容": "添加一个简单提醒",
+    "/task HH:MM 内容": "添加一次性任务",
+    "/task list": "查看任务及编号",
+    "/task cancel 编号": "取消任务",
+    "/task pause 编号": "暂停任务",
+    "/task resume 编号": "恢复任务",
     "/stats": "查看聊天和宠物统计",
 }
 
@@ -111,10 +115,24 @@ class AIService:
             result = self.search.search(query)
             return result or "搜索没有返回结果，请检查搜索配置。"
 
-        if command.startswith("/remind "):
-            return self.pet.add_reminder(raw_text[8:].strip())
+        if command.startswith("/task ") or command.startswith("/remind "):
+            prefix_length = 6 if command.startswith("/task ") else 8
+            remind_text = raw_text[prefix_length:].strip()
+            parts = remind_text.split(None, 1)
+            if parts and parts[0].lower() in {"list", "查看", "列表"}:
+                return self.pet.reminders()
+            if len(parts) == 2 and parts[0].lower() in {
+                "cancel", "取消", "delete", "删除", "pause", "暂停",
+                "resume", "恢复",
+            }:
+                action = {
+                    "取消": "cancel", "delete": "cancel", "删除": "cancel",
+                    "暂停": "pause", "恢复": "resume",
+                }.get(parts[0].lower(), parts[0].lower())
+                return self.pet.manage_reminder(action, parts[1])
+            return self.pet.add_reminder(remind_text)
 
-        if command == "/remind":
+        if command in {"/task", "/remind"}:
             return self.pet.reminders()
 
         workflow_reply = self.pet.add_workflow(raw_text)

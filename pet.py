@@ -59,7 +59,9 @@ class PetService:
                     content TEXT NOT NULL,
                     remind_at TEXT NOT NULL,
                     done INTEGER NOT NULL DEFAULT 0,
-                    repeat_rule TEXT NOT NULL DEFAULT 'once'
+                    repeat_rule TEXT NOT NULL DEFAULT 'once',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    task_type TEXT NOT NULL DEFAULT 'reminder'
                 )
                 """
             )
@@ -67,6 +69,14 @@ class PetService:
             if "repeat_rule" not in columns:
                 conn.execute(
                     "ALTER TABLE pet_reminders ADD COLUMN repeat_rule TEXT NOT NULL DEFAULT 'once'"
+                )
+            if "enabled" not in columns:
+                conn.execute(
+                    "ALTER TABLE pet_reminders ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1"
+                )
+            if "task_type" not in columns:
+                conn.execute(
+                    "ALTER TABLE pet_reminders ADD COLUMN task_type TEXT NOT NULL DEFAULT 'reminder'"
                 )
             conn.commit()
 
@@ -172,16 +182,42 @@ class PetService:
     def reminders(self):
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT content, remind_at, repeat_rule FROM pet_reminders "
-                "WHERE done=0 ORDER BY remind_at"
+                "SELECT id, content, remind_at, repeat_rule, enabled, task_type FROM pet_reminders "
+                "WHERE done=0 ORDER BY enabled DESC, remind_at"
             ).fetchall()
         if not rows:
-            return "暂无提醒。"
+            return "暂无任务。"
         labels = {"once": "一次", "daily": "每天", "weekly": "每周"}
-        return "提醒：\n" + "\n".join(
-            f"{when}（{labels.get(rule, rule)}）：{content}"
-            for content, when, rule in rows
+        return "任务：\n" + "\n".join(
+            f"[{task_id}] {when}（{labels.get(rule, rule)}，{('启用' if enabled else '已暂停')}，{self._task_label(task_type)}）：{content}"
+            for task_id, content, when, rule, enabled, task_type in rows
         )
+
+    @staticmethod
+    def _task_label(task_type):
+        return {"reminder": "提醒", "weather": "天气", "english": "英文好句"}.get(task_type, task_type)
+
+    def manage_reminder(self, action, task_id_text):
+        """暂停、恢复或取消指定提醒。"""
+        try:
+            task_id = int(task_id_text)
+        except (TypeError, ValueError):
+            return "任务编号必须是数字，请先输入 /remind list 查看。"
+
+        actions = {
+            "cancel": ("UPDATE pet_reminders SET done=1 WHERE id=? AND done=0", "已取消任务"),
+            "pause": ("UPDATE pet_reminders SET enabled=0 WHERE id=? AND done=0", "已暂停任务"),
+            "resume": ("UPDATE pet_reminders SET enabled=1 WHERE id=? AND done=0", "已恢复任务"),
+        }
+        if action not in actions:
+            return "不支持的操作。可用：list、cancel、pause、resume。"
+        sql, success = actions[action]
+        with self._connect() as conn:
+            cursor = conn.execute(sql, (task_id,))
+            conn.commit()
+        if cursor.rowcount == 0:
+            return f"没有找到未完成的任务 {task_id}。"
+        return f"{success} {task_id}。"
 
     def add_reminder(self, text):
         parts = text.split(None, 1)
@@ -216,9 +252,15 @@ class PetService:
         target = now
         if prefix == "明天":
             target += timedelta(days=1)
-        return self._save_reminder(when, content, repeat, target)
+        task_type = "reminder"
+        content_lower = content.lower()
+        if "天气" in content or "weather" in content_lower:
+            task_type = "weather"
+        elif any(word in content for word in ("英文", "英语", "好句子", "美句")) or "english" in content_lower:
+            task_type = "english"
+        return self._save_reminder(when, content, repeat, target, task_type)
 
-    def _save_reminder(self, when, content, repeat, date):
+    def _save_reminder(self, when, content, repeat, date, task_type="reminder"):
         target = date.replace(hour=int(when[:2]), minute=int(when[3:5]), second=0, microsecond=0)
         current = datetime.now()
         if target <= current:
@@ -230,19 +272,19 @@ class PetService:
                 target += timedelta(days=1)
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO pet_reminders(content, remind_at, repeat_rule) VALUES (?, ?, ?)",
-                (content[:100], target.strftime("%Y-%m-%d %H:%M"), repeat),
+                "INSERT INTO pet_reminders(content, remind_at, repeat_rule, task_type) VALUES (?, ?, ?, ?)",
+                (content[:100], target.strftime("%Y-%m-%d %H:%M"), repeat, task_type),
             )
             conn.commit()
         labels = {"once": "一次性", "daily": "每天", "weekly": "每周"}
         return f"提醒已添加：{target.strftime('%Y-%m-%d %H:%M')}（{labels[repeat]}），{content[:100]}"
 
-    def due_reminders(self):
+    def due_tasks(self):
         now = datetime.now().strftime("%Y-%m-%d %H:%M")
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id, content, remind_at, repeat_rule FROM pet_reminders "
-                "WHERE done=0 AND remind_at <= ? ORDER BY remind_at",
+                "SELECT id, content, remind_at, repeat_rule, task_type FROM pet_reminders "
+                "WHERE done=0 AND enabled=1 AND remind_at <= ? ORDER BY remind_at",
                 (now,),
             ).fetchall()
             for row in rows:
@@ -257,7 +299,18 @@ class PetService:
                 else:
                     conn.execute("UPDATE pet_reminders SET done=1 WHERE id = ?", (row[0],))
             conn.commit()
-        return [f"提醒：{row[2]}，{row[1]}" for row in rows]
+        return [
+            {"id": row[0], "content": row[1], "remind_at": row[2], "task_type": row[4]}
+            for row in rows
+        ]
+
+    def due_reminders(self):
+        """兼容旧调用方，返回普通提醒文本。"""
+        return [
+            f"提醒：{task['remind_at']}，{task['content']}"
+            for task in self.due_tasks()
+            if task["task_type"] == "reminder"
+        ]
 
     @staticmethod
     def _next_reminder_time(remind_at, repeat):

@@ -83,8 +83,18 @@ def main():
         try:
             if config.AI_SEND_ENABLED:
                 send_daily_weather(processor, ai)
-                for reminder in ai.pet.due_reminders():
-                    processor.api.send_message(reminder)
+                for task in ai.pet.due_tasks():
+                    if task["task_type"] == "weather":
+                        content = ai.weather.forecast()
+                    elif task["task_type"] == "english":
+                        content = ai.deepseek.chat([
+                            {"role": "system", "content": "只输出一条适合学生学习的英文好句，附中文翻译和一句简短词汇解释。只用普通文本，不要 Markdown。"},
+                            {"role": "user", "content": "请给我今天的一条英文学习好句。"},
+                        ])
+                    else:
+                        content = f"提醒：{task['remind_at']}，{task['content']}"
+                    for part in split_message(content, 150):
+                        processor.api.send_message(part)
             messages = processor.poll()
 
             for message in messages:
