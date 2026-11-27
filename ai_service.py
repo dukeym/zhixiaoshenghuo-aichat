@@ -44,13 +44,13 @@ COMMANDS = {
 class AIService:
     """负责构建上下文并调用 DeepSeek。"""
 
-    def __init__(self, db=None):
+    def __init__(self, db=None, enable_bridge=True):
         self.db = db or Database()
         self.deepseek = DeepSeekAPI()
         self.search = WebSearch()
         self.weather = WeatherService()
         self.pet = PetService()
-        self.bridge = MessageBridge()
+        self.bridge = MessageBridge() if enable_bridge else None
         self.pending_clear = None
         saved_provider = self.db.get_setting(
             "active_provider",
@@ -97,6 +97,8 @@ class AIService:
             return datetime.now().strftime("今天是 %Y年%m月%d日，星期%a").replace("Mon", "一").replace("Tue", "二").replace("Wed", "三").replace("Thu", "四").replace("Fri", "五").replace("Sat", "六").replace("Sun", "日")
 
         if command.startswith("/mset"):
+            if self.bridge is None:
+                return "终端模拟模式不启动 ntfy 监听，请使用 bot.py。"
             argument = raw_text[5:].strip()
             if argument.lower() == "off":
                 return self.bridge.disable()
@@ -106,6 +108,8 @@ class AIService:
             return self.bridge.set_contact(argument)
 
         if command == "/m" or command.startswith("/m "):
+            if self.bridge is None:
+                return "终端模拟模式不转发 ntfy 消息，请使用 bot.py。"
             content = raw_text[2:].strip()
             return self.bridge.send(content) if content else "用法：/m 消息内容"
 

@@ -8,7 +8,10 @@ from app_logging import safe_text
 
 def main():
     # 终端测试使用独立数据库，避免污染正式班牌聊天记录。
-    service = AIService(db=Database("terminal_chat.db"))
+    service = AIService(
+        db=Database("terminal_chat.db"),
+        enable_bridge=False,
+    )
 
     print("终端模拟聊天已启动")
     print("输入 /switch deepseek 或 /switch xiaomimimo 切换模型")
