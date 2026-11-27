@@ -74,6 +74,7 @@ def send_daily_weather(processor, ai):
 def main():
     processor = MessageProcessor()
     ai = AIService()
+    ai.bridge.set_forwarder(processor.api.send_message)
 
     logger.info("AI Chat Bot 已启动")
     logger.info("轮询间隔: %s 秒", config.POLL_INTERVAL)
@@ -109,7 +110,10 @@ def main():
                     logger.info("AI 回复: %s", reply)
 
                     if config.AI_SEND_ENABLED:
-                        parts = split_message(reply, 150)
+                        replies = reply if isinstance(reply, list) else [reply]
+                        parts = []
+                        for item in replies:
+                            parts.extend(split_message(item, 150))
 
                         for index, part in enumerate(parts, start=1):
                             logger.info("发送第 %s/%s 条，共 %s 字",

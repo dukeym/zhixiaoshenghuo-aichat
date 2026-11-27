@@ -139,3 +139,5 @@ SEARCH_SNIPPET_MAX_LENGTH = int(
 
 WEATHER_LOCATION = os.getenv("WEATHER_LOCATION", "邯郸")
 WEATHER_TIMEOUT = float(os.getenv("WEATHER_TIMEOUT", "8"))
+JUHE_NBA_KEY = os.getenv("JUHE_NBA_KEY", "")
+NTFY_BASE_URL = os.getenv("NTFY_BASE_URL", "https://ntfy.sh").rstrip("/")

@@ -5,6 +5,7 @@ from deepseek_api import DeepSeekAPI
 from web_search import WebSearch
 from pet import PetService
 from weather import WeatherService
+from message_bridge import MessageBridge
 
 
 COMMANDS = {
@@ -49,6 +50,7 @@ class AIService:
         self.search = WebSearch()
         self.weather = WeatherService()
         self.pet = PetService()
+        self.bridge = MessageBridge()
         self.pending_clear = None
         saved_provider = self.db.get_setting(
             "active_provider",
@@ -93,6 +95,19 @@ class AIService:
 
         if command == "/today":
             return datetime.now().strftime("今天是 %Y年%m月%d日，星期%a").replace("Mon", "一").replace("Tue", "二").replace("Wed", "三").replace("Thu", "四").replace("Fri", "五").replace("Sat", "六").replace("Sun", "日")
+
+        if command.startswith("/mset"):
+            argument = raw_text[5:].strip()
+            if argument.lower() == "off":
+                return self.bridge.disable()
+            if not argument:
+                current = self.bridge.current()
+                return f"当前联系人：{current[0]}" if current else "当前没有绑定联系人。用法：/mset 名称"
+            return self.bridge.set_contact(argument)
+
+        if command == "/m" or command.startswith("/m "):
+            content = raw_text[2:].strip()
+            return self.bridge.send(content) if content else "用法：/m 消息内容"
 
         if command == "/weather hourly" or "小时天气" in raw_text:
             return self.weather.hourly_forecast()

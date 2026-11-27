@@ -1,4 +1,5 @@
 import re
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -87,6 +88,174 @@ class WebSearch:
             return self.maybe_search(query)
         finally:
             self.should_search = original
+
+    def nba_messages(self, query: str = "") -> list[str]:
+        """直接查询 NBA，返回可分别发送的纯文本消息。"""
+        target_date = self._query_date(query)
+        if target_date:
+            events = self._nba_events(target_date)
+            if events is not None:
+                return self._format_nba_events(events, target_date, query)
+            return [self._nba_error_message()]
+
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        candidates = []
+        failed_requests = 0
+        for offset in range(-7, 8):
+            date = today + timedelta(days=offset)
+            events = self._nba_events(date)
+            if events is None:
+                failed_requests += 1
+                continue
+            candidates.extend((date, event) for event in events)
+
+        if query.strip():
+            keyword = query.lower().replace("nba", "").strip()
+            candidates = [
+                item for item in candidates
+                if keyword in str(item[1].get("name", "")).lower()
+                or any(
+                    keyword in str(c.get("team", {}).get("displayName", "")).lower()
+                    for c in (item[1].get("competitions") or [{}])[0].get("competitors", [])
+                )
+            ]
+
+        completed = [item for item in candidates if self._event_completed(item[1])]
+        upcoming = [item for item in candidates if not self._event_completed(item[1])]
+        messages = []
+        if completed:
+            date, event = sorted(completed, key=lambda item: item[1].get("date", ""))[-1]
+            messages.append(self._format_nba_event(event, date, "最近一场已结束比赛"))
+        if upcoming:
+            date, event = sorted(upcoming, key=lambda item: item[1].get("date", ""))[0]
+            messages.append(self._format_nba_event(event, date, "下一场比赛"))
+        if messages:
+            return messages
+        if failed_requests:
+            return [self._nba_error_message()]
+        return ["最近 7 天到未来 7 天没有找到符合条件的 NBA 比赛。"]
+
+    @staticmethod
+    def _nba_error_message():
+        if not config.JUHE_NBA_KEY:
+            return "NBA 查询还没有配置聚合数据 JUHE_NBA_KEY。"
+        return "聚合数据 NBA 接口暂时无法连接或返回错误，请稍后再试。"
+
+    def _bing_nba_search(self, query, date):
+        """NBA 接口失败时读取 Bing RSS 搜索结果，不经过模型推测比分。"""
+        date_text = date.strftime("%Y年%m月%d日")
+        search_text = query.strip() or f"NBA scores {date_text}"
+        try:
+            response = requests.get(
+                "https://www.bing.com/search",
+                params={"q": search_text, "format": "rss", "setlang": "zh-CN"},
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=config.SEARCH_TIMEOUT,
+            )
+            response.raise_for_status()
+            root = ET.fromstring(response.content)
+            items = root.findall("./channel/item")[:5]
+        except Exception:
+            return ["NBA 数据接口和 Bing 搜索都无法连接，请检查网络或稍后再试。"]
+
+        results = []
+        for item in items:
+            title = self._clean(item.findtext("title", ""))
+            description = self._clean(item.findtext("description", ""))
+            if title and description:
+                results.append(f"{title}\n{description}")
+        if not results:
+            return [f"Bing 没有找到 {date_text} 的 NBA 搜索结果。"]
+        return [f"NBA 北京时间 {date_text} 的 Bing 搜索结果：\n" + "\n\n".join(results)]
+
+    @staticmethod
+    def _query_date(query):
+        text = query.lower()
+        match = re.search(r"(20\d{2})[-年](\d{1,2})[-月](\d{1,2})日?", text)
+        if match:
+            return datetime(int(match.group(1)), int(match.group(2)), int(match.group(3))).date()
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        if "昨天" in text or "yesterday" in text:
+            return today - timedelta(days=1)
+        if "明天" in text or "tomorrow" in text:
+            return today + timedelta(days=1)
+        if "今天" in text or "today" in text:
+            return today
+        return None
+
+    def _nba_events(self, date):
+        if not config.JUHE_NBA_KEY:
+            return None
+        try:
+            response = requests.get(
+                "https://apis.juhe.cn/fapig/nba/query",
+                params={"key": config.JUHE_NBA_KEY, "date": date.isoformat()},
+                timeout=config.SEARCH_TIMEOUT,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if payload.get("error_code", 0) != 0:
+                return None
+            events = payload.get("result", {}).get("list") or []
+            return [
+                self._normalize_juhe_event(event, date)
+                for event in events
+            ]
+        except Exception:
+            return None
+
+    @staticmethod
+    def _normalize_juhe_event(event, date):
+        home = event.get("hometeam") or "主队"
+        away = event.get("awayteam") or "客队"
+        home_score = event.get("hometeam_score")
+        away_score = event.get("awayteam_score")
+        status_code = str(event.get("status", ""))
+        status_text = {"1": "未开始", "2": "进行中", "3": "已结束", "4": "延期"}.get(
+            status_code, "状态未知"
+        )
+        completed = status_code == "3"
+        return {
+            "date": f"{date.isoformat()}T{event.get('starttime', '00:00')}:00",
+            "name": f"{away} at {home}",
+            "status": {
+                "type": {
+                    "completed": completed,
+                    "detail": status_text,
+                }
+            },
+            "competitions": [{
+                "competitors": [
+                    {"team": {"displayName": away}, "score": away_score if away_score is not None else "-"},
+                    {"team": {"displayName": home}, "score": home_score if home_score is not None else "-"},
+                ]
+            }],
+        }
+
+    @staticmethod
+    def _event_completed(event):
+        return bool((event.get("status") or {}).get("type", {}).get("completed"))
+
+    def _format_nba_events(self, events, date, query):
+        if not events:
+            return [f"NBA 北京时间 {date.isoformat()} 没有比赛。"]
+        return [self._format_nba_event(event, date) for event in events]
+
+    @staticmethod
+    def _format_nba_event(event, date, label=""):
+        competition = (event.get("competitions") or [{}])[0]
+        status = event.get("status", {}).get("type", {})
+        detail = status.get("detail") or status.get("shortDetail") or "状态未知"
+        teams = []
+        for competitor in competition.get("competitors", []):
+            team = competitor.get("team", {})
+            name = team.get("displayName") or team.get("abbreviation", "球队")
+            teams.append(f"{name} {competitor.get('score', '-')}")
+        title = f"NBA 北京时间 {date.isoformat()}"
+        if label:
+            title += f"（{label}）"
+        return title + "：\n" + "，".join(teams) + f"\n状态：{detail}"
 
     @staticmethod
     def _clean(value: str) -> str:

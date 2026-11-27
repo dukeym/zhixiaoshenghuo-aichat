@@ -39,7 +39,9 @@ def main():
         try:
             service.db.save_message(message)
             reply = service.reply_to(message)
-            print("AI：" + safe_text(reply))
+            replies = reply if isinstance(reply, list) else [reply]
+            for item in replies:
+                print("AI：" + safe_text(item))
             print()
         except Exception as exc:
             print(f"AI 请求失败：{safe_text(str(exc))}\n")
