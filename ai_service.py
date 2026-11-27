@@ -6,6 +6,7 @@ from web_search import WebSearch
 from pet import PetService
 from weather import WeatherService
 from message_bridge import MessageBridge
+from nba import NBAService
 
 
 COMMANDS = {
@@ -31,6 +32,7 @@ COMMANDS = {
     "/weather day 7": "查询未来 7 天天气",
     "/weather date 11.22": "查询指定日期天气",
     "/weather hourly": "查询未来 12 小时天气",
+    "/nba": "查询最近一次有最终比分的 NBA 比赛",
     "/price 内容": "查询商品或服务的当前价格",
     "/task HH:MM 内容": "添加一次性任务",
     "/task list": "查看任务及编号",
@@ -76,6 +78,7 @@ MODULE_HELP = {
     "/price help": "/price 内容：搜索商品或服务的当前价格。",
     "/model help": "/model：查看当前模型。\n/switch deepseek\n/switch xiaomimimo",
     "/stats help": "/stats：查看聊天消息数量和电子宠物统计。",
+    "/nba help": NBAService.help(),
 }
 
 
@@ -87,6 +90,7 @@ class AIService:
         self.deepseek = DeepSeekAPI()
         self.search = WebSearch()
         self.weather = WeatherService()
+        self.nba = NBAService()
         self.pet = PetService()
         self.bridge = MessageBridge() if enable_bridge else None
         self.pending_clear = None
@@ -124,6 +128,9 @@ class AIService:
 
         if command in MODULE_HELP:
             return MODULE_HELP[command]
+
+        if command == "/nba" or command.startswith("/nba "):
+            return self.nba.query(raw_text[4:])
 
         if self.pending_clear:
             if command in {"y", "yes"}:
