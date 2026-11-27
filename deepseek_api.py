@@ -1,3 +1,5 @@
+import re
+
 from openai import OpenAI
 
 import config
@@ -45,6 +47,29 @@ class DeepSeekAPI:
     def _client(self):
         return self.clients[self.provider]
 
+    @staticmethod
+    def _clean_reply(content: str) -> str:
+        """移除模型误输出的工具调用过程，只保留给用户看的正文。"""
+        text = safe_text(content).strip()
+        if not text:
+            return ""
+
+        # 部分模型会把工具调用协议当成普通文本输出。
+        text = re.sub(
+            r"<tool_call>.*?</tool_call>",
+            "",
+            text,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        text = re.sub(
+            r"<\|(?:tool_call|tool|function_call)[^>]*\|>.*?"
+            r"<\|(?:end_tool_call|end_tool|end_function_call)[^>]*\|>",
+            "",
+            text,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        return text.strip()
+
     def chat(
         self,
         messages: list[dict],
@@ -75,7 +100,30 @@ class DeepSeekAPI:
                 f"{self.provider} 请求失败: {exc}"
             ) from exc
 
-        content = response.choices[0].message.content
+        content = self._clean_reply(response.choices[0].message.content or "")
+
+        # 如果模型只返回了工具调用，没有任何可展示正文，禁止把协议内容
+        # 发给用户；补充一次明确的纯文本要求，让模型重新生成答案。
+        if not content:
+            retry_messages = messages + [
+                {
+                    "role": "system",
+                    "content": (
+                        "刚才的输出包含内部工具调用过程。请不要调用工具，"
+                        "不要输出 tool_call、function_call、XML 或 JSON 协议，"
+                        "只直接用普通纯文本回答用户最后一个问题。"
+                    ),
+                }
+            ]
+            retry_response = self._client().chat.completions.create(
+                model=self._model(),
+                messages=retry_messages,
+                stream=False,
+                temperature=0.7,
+            )
+            content = self._clean_reply(
+                retry_response.choices[0].message.content or ""
+            )
 
         if not content:
             raise RuntimeError(
