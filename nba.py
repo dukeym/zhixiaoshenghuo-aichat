@@ -1,6 +1,7 @@
 """NBA 查询模块，直接使用 RapidAPI 的 NBA API Free Data。"""
 
 from datetime import date, timedelta
+import time
 
 import requests
 
@@ -71,12 +72,18 @@ class NBAService:
 
     def latest_result(self):
         today = date.today()
+        failed_requests = 0
         for offset in range(0, 31):
             target = today - timedelta(days=offset)
             events = self._events(target)
+            if events is None:
+                failed_requests += 1
+                continue
             completed = [event for event in events if self._completed(event)]
             if completed:
                 return self._format_events(target, completed, "最近一次有最终比分")
+        if failed_requests == 31:
+            return "NBA 接口暂时无法连接，请稍后重试。"
         return "最近 30 天没有找到已结束的 NBA 比赛。"
 
     def _team_result(self, keyword):
@@ -84,6 +91,8 @@ class NBAService:
         for offset in range(0, 31):
             target = date.today() - timedelta(days=offset)
             events = self._events(target)
+            if events is None:
+                continue
             matched = []
             for event in events:
                 text = event.get("name", "").lower()
@@ -97,17 +106,19 @@ class NBAService:
         return f"最近 30 天没有找到包含“{keyword}”的 NBA 比赛。"
 
     def _events(self, target):
-        try:
-            response = self.session.get(
-                f"{self.BASE_URL}/nba-scoreboard-by-date",
-                params={"date": target.strftime("%Y%m%d")},
-                timeout=config.SEARCH_TIMEOUT,
-            )
-            response.raise_for_status()
-            return (response.json().get("response") or {}).get("Events") or []
-        except Exception as exc:
-            print(f"NBA RapidAPI 查询失败：{exc}")
-            return []
+        for attempt in range(3):
+            try:
+                response = self.session.get(
+                    f"{self.BASE_URL}/nba-scoreboard-by-date",
+                    params={"date": target.strftime("%Y%m%d")},
+                    timeout=config.SEARCH_TIMEOUT,
+                )
+                response.raise_for_status()
+                return (response.json().get("response") or {}).get("Events") or []
+            except Exception:
+                if attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+        return None
 
     @staticmethod
     def _parse_date(value):
