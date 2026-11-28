@@ -1,6 +1,7 @@
 """接收手机短信转发器的微信通知。"""
 
 import json
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
 from threading import Thread
@@ -15,6 +16,31 @@ class WeChatWebhook:
         self.port = port
         self.secret = secret.strip("/")
         self.keyword = keyword
+
+    def _clean_message(self, message):
+        """从短信转发器附带的通知元数据中提取微信正文。"""
+        text = " ".join(str(message).split())
+        keyword_position = text.find(self.keyword)
+        sender = ""
+        if keyword_position >= 0:
+            sender_match = re.search(
+                r"([\u4e00-\u9fffA-Za-z0-9_]{1,20})\s*:\s*$",
+                text[:keyword_position],
+            )
+            if sender_match:
+                sender = sender_match.group(1)
+            text = text[keyword_position:]
+
+        # 去掉发送者 UID、通知时间等短信转发器附加字段。
+        sender_pattern = re.escape(sender) if sender else r"[\u4e00-\u9fffA-Za-z0-9_]{1,20}"
+        text = re.sub(
+            sender_pattern + r"\s*UI\s*D\s*:\s*\d+"
+            r"(?:\s+\d{4}-\d{2}-\d{2}.*)?$",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        )
+        return text.strip(" ：:,-")
 
     def start(self):
         owner = self
@@ -42,6 +68,7 @@ class WeChatWebhook:
                         owner.logger.info("微信通知未匹配关键词，已忽略")
                         self._reply(200, "ignored")
                         return
+                    message = owner._clean_message(message)
                     received_at = datetime.now().strftime("%Y-%m-%d %H:%M")
                     owner.send_func(
                         f"[微信] {received_at}\n{message}"
