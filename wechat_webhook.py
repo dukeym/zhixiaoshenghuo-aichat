@@ -7,6 +7,8 @@ from datetime import datetime
 from threading import Thread
 from urllib.parse import parse_qs
 
+from message_sender import send_parts
+
 
 class WeChatWebhook:
     def __init__(self, send_func, logger, host, port, secret, keyword="班主任"):
@@ -70,10 +72,16 @@ class WeChatWebhook:
                         return
                     message = owner._clean_message(message)
                     received_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    owner.send_func(
-                        f"[微信] {received_at}\n{message}"
+                    parts = send_parts(
+                        owner.send_func,
+                        message,
+                        prefix=f"[微信] {received_at}\n",
                     )
-                    owner.logger.info("已转发班主任微信通知，长度=%s", len(message))
+                    owner.logger.info(
+                        "已转发班主任微信通知，长度=%s，分成=%s段",
+                        len(message),
+                        len(parts),
+                    )
                     self._reply(200, "ok")
                 except Exception as exc:
                     owner.logger.exception("微信 Webhook 处理失败：%s", exc)
