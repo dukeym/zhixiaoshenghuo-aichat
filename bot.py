@@ -5,6 +5,7 @@ import config
 from ai_service import AIService
 from message_processor import MessageProcessor
 from app_logging import get_logger
+from wechat_webhook import WeChatWebhook
 
 
 logger = get_logger("bot")
@@ -75,6 +76,14 @@ def main():
     processor = MessageProcessor()
     ai = AIService()
     ai.bridge.set_forwarder(processor.api.send_message)
+    WeChatWebhook(
+        processor.api.send_message,
+        logger,
+        config.WECHAT_WEBHOOK_HOST,
+        config.WECHAT_WEBHOOK_PORT,
+        config.WECHAT_WEBHOOK_SECRET,
+        config.WECHAT_WEBHOOK_KEYWORD,
+    ).start()
 
     logger.info("AI Chat Bot 已启动")
     logger.info("轮询间隔: %s 秒", config.POLL_INTERVAL)
