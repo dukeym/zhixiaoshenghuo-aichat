@@ -2,6 +2,7 @@
 
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime
 from threading import Thread
 from urllib.parse import parse_qs
 
@@ -41,7 +42,10 @@ class WeChatWebhook:
                         owner.logger.info("微信通知未匹配关键词，已忽略")
                         self._reply(200, "ignored")
                         return
-                    owner.send_func("[微信班主任] " + message)
+                    received_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    owner.send_func(
+                        f"[微信] {received_at}\n{message}"
+                    )
                     owner.logger.info("已转发班主任微信通知，长度=%s", len(message))
                     self._reply(200, "ok")
                 except Exception as exc:
