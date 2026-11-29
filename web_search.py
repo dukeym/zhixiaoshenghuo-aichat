@@ -38,49 +38,8 @@ class WebSearch:
 
         if config.SEARCH_PROVIDER in {"kimi_basic", "kimi_pro"}:
             return self._kimi_search(query, config.SEARCH_PROVIDER)
-        if config.SEARCH_PROVIDER != "tavily":
-            print(f"暂不支持搜索服务: {config.SEARCH_PROVIDER}")
-            return ""
-
-        if not config.TAVILY_API_KEY:
-            print("未配置 TAVILY_API_KEY，跳过联网搜索")
-            return ""
-
-        try:
-            search_query = self._build_query(query)
-            time_range = self._get_time_range(query)
-            topic = "news" if self._looks_like_news(query) else "general"
-            response = requests.post(
-                "https://api.tavily.com/search",
-                json={
-                    "api_key": config.TAVILY_API_KEY,
-                    "query": search_query,
-                    "topic": topic,
-                    "search_depth": "basic",
-                    "max_results": config.SEARCH_MAX_RESULTS,
-                    "include_answer": False,
-                    "include_raw_content": False,
-                    **({"country": config.SEARCH_COUNTRY} if topic == "general" else {}),
-                    **({"time_range": time_range} if time_range else {}),
-                },
-                timeout=config.SEARCH_TIMEOUT,
-            )
-            response.raise_for_status()
-            results = response.json().get("results", [])
-        except Exception as exc:
-            print(f"联网搜索失败，继续使用本地知识: {exc}")
-            return ""
-
-        lines = []
-        for index, item in enumerate(results[:config.SEARCH_MAX_RESULTS], start=1):
-            title = self._clean(item.get("title", ""))
-            content = self._clean(item.get("content", ""))[
-                :config.SEARCH_SNIPPET_MAX_LENGTH
-            ]
-            url = item.get("url", "")
-            if title and content:
-                lines.append(f"{index}. {title}\n摘要：{content}\n来源：{url}")
-        return "\n\n".join(lines)
+        print(f"暂不支持搜索服务: {config.SEARCH_PROVIDER}")
+        return ""
 
     def _kimi_search(self, query: str, provider: str) -> str:
         if not config.MOONSHOT_API_KEY:

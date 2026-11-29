@@ -1,6 +1,6 @@
 # 智校生活 AI 聊天助手
 
-运行在钉钉智校生活电子班牌上的 Python AI 助手。程序轮询班牌聊天历史，调用 DeepSeek、Xiaomi MiMo 或 Kimi 回复，并支持 Tavily/Kimi 联网搜索、天气、NBA、电子宠物、定时任务、ntfy 联系人转发和微信通知 Webhook。
+运行在钉钉智校生活电子班牌上的 Python AI 助手。程序轮询班牌聊天历史，调用 DeepSeek、Xiaomi MiMo 或 Kimi 回复，并支持 Kimi 联网搜索、天气、NBA、电子宠物、定时任务、ntfy 联系人转发和微信通知 Webhook。
 
 完整交接说明见 [PROJECT_GUIDE.md](PROJECT_GUIDE.md)。新接手的人应先读该文件，再修改代码。
 
@@ -38,7 +38,7 @@ python terminal_chat.py
 
 `weather.py`：天气查询。
 
-`web_search.py`：Tavily、Kimi Basic、Kimi Pro 联网搜索兼容逻辑。
+`web_search.py`：Kimi Basic、Kimi Pro 联网搜索兼容逻辑。
 
 `nba.py`：独立 NBA 模块，使用 RapidAPI，不经过 AI；详见 [NBA.md](NBA.md)。
 
@@ -60,7 +60,6 @@ python terminal_chat.py
 /switch chat deepseek
 /switch chat xiaomimimo
 /switch chat kimi
-/switch search tavily
 /switch search kimi_basic
 /switch search kimi_pro
 /weather

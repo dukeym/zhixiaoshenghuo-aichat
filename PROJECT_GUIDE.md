@@ -12,7 +12,7 @@
 智校生活班牌 ←→ bot.py
                  ├─ MessageProcessor → ChatAPI → 班牌历史/发送接口
                  ├─ AIService → DeepSeek / MiMo / Kimi 聊天
-                 ├─ WebSearch → Tavily / Kimi Basic / Kimi Pro
+                 ├─ WebSearch → Kimi Basic / Kimi Pro
                  ├─ WeatherService → 天气 API
                  ├─ NBAService → RapidAPI，独立于 AI
                  ├─ PetService → SQLite 电子宠物与任务
@@ -56,7 +56,6 @@ cloudflared tunnel info zhixiaoshenghuo-aichat
 搜索模型：
 
 ```text
-/switch search tavily
 /switch search kimi_basic
 /switch search kimi_pro
 /switch search
@@ -82,7 +81,7 @@ MOONSHOT_API_KEY=...
 KIMI_MODEL=moonshot-v1-8k
 ```
 
-Kimi Key 只放在本机 `.env`，不能写入代码、README 或 Git。搜索默认由 `SEARCH_PROVIDER` 决定，运行期间可用 `/switch search ...` 切换；选择会保存到 SQLite 设置中，重启后恢复。
+Kimi Key 只放在本机 `.env`，不能写入代码、README 或 Git。搜索默认使用 Kimi Basic，运行期间可用 `/switch search kimi_basic` 或 `/switch search kimi_pro` 切换；选择会保存到 SQLite 设置中，重启后恢复。
 
 ## 5. 微信通知 Webhook
 
@@ -114,7 +113,7 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 
 - 班牌：`CHAT_BASE_URL`、授权信息、学生和监护人标识。
 - 聊天模型：`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`MIMO_API_KEY`、`MIMO_MODEL`、`MOONSHOT_API_KEY`、`KIMI_MODEL`。
-- 搜索：`SEARCH_ENABLED`、`SEARCH_PROVIDER`、`TAVILY_API_KEY`、`SEARCH_MAX_RESULTS`、`SEARCH_TIMEOUT`。
+- 搜索：`SEARCH_ENABLED`、`SEARCH_PROVIDER`、`SEARCH_MAX_RESULTS`、`SEARCH_TIMEOUT`。
 - 运行：`POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`。
 - Webhook：`WECHAT_WEBHOOK_HOST`、`WECHAT_WEBHOOK_PORT`、`WECHAT_WEBHOOK_SECRET`、`WECHAT_WEBHOOK_KEYWORD`。
 

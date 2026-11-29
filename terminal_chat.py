@@ -14,7 +14,9 @@ def main():
     )
 
     print("终端模拟聊天已启动")
-    print("输入 /switch deepseek 或 /switch xiaomimimo 切换模型")
+    print("输入 /switch chat kimi 切换聊天模型")
+    print("输入 /switch search kimi_basic 或 /switch search kimi_pro 切换搜索模型")
+    print("输入 /model 查看当前模型")
     print("输入 /quit 退出")
     print()
 

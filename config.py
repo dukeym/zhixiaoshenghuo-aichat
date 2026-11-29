@@ -129,11 +129,9 @@ SUMMARY_REFRESH_INTERVAL = int(
 )
 
 SEARCH_ENABLED = os.getenv("SEARCH_ENABLED", "false").lower() == "true"
-SEARCH_PROVIDER = os.getenv("SEARCH_PROVIDER", "tavily").lower()
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
+SEARCH_PROVIDER = os.getenv("SEARCH_PROVIDER", "kimi_basic").lower()
 SEARCH_MAX_RESULTS = int(os.getenv("SEARCH_MAX_RESULTS", "3"))
 SEARCH_TIMEOUT = float(os.getenv("SEARCH_TIMEOUT", "8"))
-SEARCH_COUNTRY = os.getenv("SEARCH_COUNTRY", "China")
 SEARCH_LOCATION = os.getenv("SEARCH_LOCATION", "河北邯郸")
 SEARCH_SNIPPET_MAX_LENGTH = int(
     os.getenv("SEARCH_SNIPPET_MAX_LENGTH", "300")

@@ -15,7 +15,6 @@ COMMANDS = {
     "/switch chat deepseek": "聊天切换到 DeepSeek",
     "/switch chat xiaomimimo": "聊天切换到小米 MiMo",
     "/switch chat kimi": "聊天切换到 Kimi",
-    "/switch search tavily": "搜索切换到 Tavily",
     "/switch search kimi_basic": "搜索切换到 Kimi Basic",
     "/switch search kimi_pro": "搜索切换到 Kimi Pro",
     "/clear memory chat": "清除聊天长期记忆摘要",
@@ -83,7 +82,7 @@ MODULE_HELP = {
     "/model help": (
         "/model：查看当前聊天和搜索模型。\n"
         "/switch chat deepseek\n/switch chat xiaomimimo\n/switch chat kimi\n"
-        "/switch search tavily\n/switch search kimi_basic\n/switch search kimi_pro"
+        "/switch search kimi_basic\n/switch search kimi_pro"
     ),
     "/stats help": "/stats：查看聊天消息数量和电子宠物统计。",
     "/nba help": NBAService.help(),
@@ -116,7 +115,7 @@ class AIService:
             "active_search_provider",
             config.SEARCH_PROVIDER,
         )
-        if saved_search_provider in {"tavily", "kimi_basic", "kimi_pro"}:
+        if saved_search_provider in {"kimi_basic", "kimi_pro"}:
             if saved_search_provider.startswith("kimi") and not config.MOONSHOT_API_KEY:
                 print("恢复 Kimi 搜索失败：缺少 MOONSHOT_API_KEY，继续使用当前搜索服务")
             else:
@@ -319,7 +318,7 @@ class AIService:
             if len(parts) != 3 or parts[1] not in {"chat", "search"}:
                 return (
                     "用法：/switch chat deepseek、/switch chat xiaomimimo、"
-                    "/switch chat kimi；或 /switch search tavily、"
+                    "/switch chat kimi；或 /switch search kimi_basic、"
                     "/switch search kimi_basic、/switch search kimi_pro"
                 )
             target = parts[2]
@@ -339,14 +338,13 @@ class AIService:
                 return f"已切换聊天模型：{selected}。"
 
             aliases = {
-                "tavily": "tavily",
                 "kimi_basic": "kimi_basic",
                 "basic": "kimi_basic",
                 "kimi_pro": "kimi_pro",
                 "pro": "kimi_pro",
             }
             if target not in aliases:
-                return "搜索模型可选：tavily、kimi_basic、kimi_pro"
+                return "搜索模型可选：kimi_basic、kimi_pro"
             selected = aliases[target]
             if selected.startswith("kimi") and not config.MOONSHOT_API_KEY:
                 return "搜索模型切换失败：缺少 MOONSHOT_API_KEY"
