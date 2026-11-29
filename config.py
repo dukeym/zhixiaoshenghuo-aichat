@@ -78,6 +78,8 @@ MIMO_BASE_URL = os.getenv(
     "https://api.xiaomimimo.com/v1",
 )
 MIMO_MODEL = os.getenv("MIMO_MODEL", "mimo-v2.6-flash")
+MOONSHOT_API_KEY = os.getenv("MOONSHOT_API_KEY", "")
+KIMI_MODEL = os.getenv("KIMI_MODEL", "moonshot-v1-8k")
 
 
 # =========================

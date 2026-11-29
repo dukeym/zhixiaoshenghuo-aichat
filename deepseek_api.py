@@ -23,6 +23,12 @@ class DeepSeekAPI:
                 timeout=30.0,
                 max_retries=0,
             ),
+            "kimi": OpenAI(
+                api_key=config.MOONSHOT_API_KEY or "missing-moonshot-key",
+                base_url="https://api.moonshot.cn/v1",
+                timeout=30.0,
+                max_retries=0,
+            ),
         }
         self.provider = "deepseek"
 
@@ -31,6 +37,8 @@ class DeepSeekAPI:
             raise ValueError("不支持的模型：" + provider)
         if provider == "xiaomimimo" and not config.MIMO_API_KEY:
             raise RuntimeError("缺少 MIMO_API_KEY")
+        if provider == "kimi" and not config.MOONSHOT_API_KEY:
+            raise RuntimeError("缺少 MOONSHOT_API_KEY")
         self.provider = provider
         return self.provider
 
@@ -42,6 +50,8 @@ class DeepSeekAPI:
             config.DEEPSEEK_MODEL
             if self.provider == "deepseek"
             else config.MIMO_MODEL
+            if self.provider == "xiaomimimo"
+            else config.KIMI_MODEL
         )
 
     def _client(self):

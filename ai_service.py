@@ -12,8 +12,12 @@ from nba import NBAService
 COMMANDS = {
     "/help": "显示所有可用命令",
     "/model": "显示当前使用的模型",
-    "/switch deepseek": "切换到 DeepSeek",
-    "/switch xiaomimimo": "切换到小米 MiMo",
+    "/switch chat deepseek": "聊天切换到 DeepSeek",
+    "/switch chat xiaomimimo": "聊天切换到小米 MiMo",
+    "/switch chat kimi": "聊天切换到 Kimi",
+    "/switch search tavily": "搜索切换到 Tavily",
+    "/switch search kimi_basic": "搜索切换到 Kimi Basic",
+    "/switch search kimi_pro": "搜索切换到 Kimi Pro",
     "/clear memory chat": "清除聊天长期记忆摘要",
     "/clear memory pet": "删除电子宠物及其所有数据",
     "/pet": "进入电子宠物模式或查看宠物状态",
@@ -76,7 +80,11 @@ MODULE_HELP = {
     ),
     "/search help": "/search 内容：强制联网搜索指定内容。",
     "/price help": "/price 内容：搜索商品或服务的当前价格。",
-    "/model help": "/model：查看当前模型。\n/switch deepseek\n/switch xiaomimimo",
+    "/model help": (
+        "/model：查看当前聊天和搜索模型。\n"
+        "/switch chat deepseek\n/switch chat xiaomimimo\n/switch chat kimi\n"
+        "/switch search tavily\n/switch search kimi_basic\n/switch search kimi_pro"
+    ),
     "/stats help": "/stats：查看聊天消息数量和电子宠物统计。",
     "/nba help": NBAService.help(),
 }
@@ -98,12 +106,21 @@ class AIService:
             "active_provider",
             "deepseek",
         )
-        if saved_provider in {"deepseek", "xiaomimimo"}:
+        if saved_provider in {"deepseek", "xiaomimimo", "kimi"}:
             try:
                 self.deepseek.switch(saved_provider)
             except Exception as exc:
                 print(f"恢复模型失败，继续使用 DeepSeek: {exc}")
                 self.deepseek.switch("deepseek")
+        saved_search_provider = self.db.get_setting(
+            "active_search_provider",
+            config.SEARCH_PROVIDER,
+        )
+        if saved_search_provider in {"tavily", "kimi_basic", "kimi_pro"}:
+            if saved_search_provider.startswith("kimi") and not config.MOONSHOT_API_KEY:
+                print("恢复 Kimi 搜索失败：缺少 MOONSHOT_API_KEY，继续使用当前搜索服务")
+            else:
+                config.SEARCH_PROVIDER = saved_search_provider
 
     def reply_to(self, message: dict) -> str:
         """针对一条新消息生成回复。"""
@@ -280,31 +297,62 @@ class AIService:
                 config.DEEPSEEK_MODEL
                 if provider == "deepseek"
                 else config.MIMO_MODEL
+                if provider == "xiaomimimo"
+                else config.KIMI_MODEL
             )
             names = {
                 "deepseek": "DeepSeek",
                 "xiaomimimo": "小米 MiMo",
+                "kimi": "Kimi",
             }
-            return f"当前模型：{names.get(provider, provider)}（{model}）"
+            return (
+                f"当前聊天模型：{names.get(provider, provider)}（{model}）\n"
+                f"当前搜索模型：{config.SEARCH_PROVIDER}"
+            )
 
         if command.startswith("/switch "):
-            target = command.split(None, 1)[1].strip()
+            parts = command.split()
+            if len(parts) == 2 and parts[1] in {"chat", "search"}:
+                if parts[1] == "chat":
+                    return f"当前聊天模型：{self.deepseek.current_provider()}"
+                return f"当前搜索模型：{config.SEARCH_PROVIDER}"
+            if len(parts) != 3 or parts[1] not in {"chat", "search"}:
+                return (
+                    "用法：/switch chat deepseek、/switch chat xiaomimimo、"
+                    "/switch chat kimi；或 /switch search tavily、"
+                    "/switch search kimi_basic、/switch search kimi_pro"
+                )
+            target = parts[2]
+            if parts[1] == "chat":
+                aliases = {
+                    "deepseek": "deepseek",
+                    "xiaomimimo": "xiaomimimo",
+                    "kimi": "kimi",
+                }
+                if target not in aliases:
+                    return "聊天模型可选：deepseek、xiaomimimo、kimi"
+                try:
+                    selected = self.deepseek.switch(aliases[target])
+                    self.db.save_setting("active_provider", selected)
+                except Exception as exc:
+                    return f"聊天模型切换失败：{exc}"
+                return f"已切换聊天模型：{selected}。"
+
             aliases = {
-                "deepseek": "deepseek",
-                "xiaomimimo": "xiaomimimo",
+                "tavily": "tavily",
+                "kimi_basic": "kimi_basic",
+                "basic": "kimi_basic",
+                "kimi_pro": "kimi_pro",
+                "pro": "kimi_pro",
             }
             if target not in aliases:
-                return "用法：/switch deepseek 或 /switch xiaomimimo"
-            try:
-                selected = self.deepseek.switch(aliases[target])
-                self.db.save_setting("active_provider", selected)
-            except Exception as exc:
-                return f"切换失败：{exc}"
-            names = {
-                "deepseek": "DeepSeek",
-                "xiaomimimo": "小米 MiMo",
-            }
-            return f"已切换到 {names[selected]}（{selected}）。"
+                return "搜索模型可选：tavily、kimi_basic、kimi_pro"
+            selected = aliases[target]
+            if selected.startswith("kimi") and not config.MOONSHOT_API_KEY:
+                return "搜索模型切换失败：缺少 MOONSHOT_API_KEY"
+            config.SEARCH_PROVIDER = selected
+            self.db.save_setting("active_search_provider", selected)
+            return f"已切换搜索模型：{selected}。"
 
         all_count = self.db.get_message_count()
         if (

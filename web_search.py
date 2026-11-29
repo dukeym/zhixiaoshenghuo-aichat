@@ -36,6 +36,8 @@ class WebSearch:
             if sports_result:
                 return sports_result
 
+        if config.SEARCH_PROVIDER in {"kimi_basic", "kimi_pro"}:
+            return self._kimi_search(query, config.SEARCH_PROVIDER)
         if config.SEARCH_PROVIDER != "tavily":
             print(f"暂不支持搜索服务: {config.SEARCH_PROVIDER}")
             return ""
@@ -78,6 +80,44 @@ class WebSearch:
             url = item.get("url", "")
             if title and content:
                 lines.append(f"{index}. {title}\n摘要：{content}\n来源：{url}")
+        return "\n\n".join(lines)
+
+    def _kimi_search(self, query: str, provider: str) -> str:
+        if not config.MOONSHOT_API_KEY:
+            print("未配置 MOONSHOT_API_KEY，跳过 Kimi 搜索")
+            return ""
+        endpoint = "search_pro" if provider == "kimi_pro" else "search"
+        try:
+            response = requests.post(
+                f"https://api.moonshot.cn/v1/tools/{endpoint}",
+                headers={
+                    "Authorization": f"Bearer {config.MOONSHOT_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "text_query": self._build_query(query),
+                    "limit": config.SEARCH_MAX_RESULTS,
+                    "timeout_seconds": int(config.SEARCH_TIMEOUT),
+                },
+                timeout=max(config.SEARCH_TIMEOUT + 10, 20),
+            )
+            response.raise_for_status()
+            results = response.json().get("search_results", [])
+        except Exception as exc:
+            print(f"Kimi 联网搜索失败，继续使用本地知识: {exc}")
+            return ""
+
+        lines = []
+        for index, item in enumerate(results[:config.SEARCH_MAX_RESULTS], start=1):
+            title = self._clean(item.get("title", ""))
+            snippet = self._clean(item.get("snippet", ""))
+            chunks = item.get("chunks", [])
+            if not snippet and chunks:
+                snippet = self._clean(chunks[0].get("text", ""))
+            snippet = snippet[:config.SEARCH_SNIPPET_MAX_LENGTH]
+            url = item.get("url", "")
+            if title and (snippet or url):
+                lines.append(f"{index}. {title}\n摘要：{snippet}\n来源：{url}")
         return "\n\n".join(lines)
 
     def search(self, query: str) -> str:
