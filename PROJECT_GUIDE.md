@@ -114,7 +114,7 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 - 班牌：`CHAT_BASE_URL`、授权信息、学生和监护人标识。
 - 聊天模型：`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`MIMO_API_KEY`、`MIMO_MODEL`、`MOONSHOT_API_KEY`、`KIMI_MODEL`。
 - 搜索：`SEARCH_ENABLED`、`SEARCH_PROVIDER`、`SEARCH_MAX_RESULTS`、`SEARCH_TIMEOUT`。
-- 运行：`POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`。
+- 运行：`POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`。班牌当前只有历史记录 HTTP 接口，没有可复用的班牌 WebSocket/SSE；默认轮询间隔为 1 秒。
 - Webhook：`WECHAT_WEBHOOK_HOST`、`WECHAT_WEBHOOK_PORT`、`WECHAT_WEBHOOK_SECRET`、`WECHAT_WEBHOOK_KEYWORD`。
 
 SQLite 数据库、日志、虚拟环境和临时附件不属于源代码，不要提交。正式机器人和终端模式使用不同数据库。

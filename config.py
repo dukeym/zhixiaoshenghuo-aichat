@@ -87,13 +87,13 @@ KIMI_MODEL = os.getenv("KIMI_MODEL", "moonshot-v1-8k")
 # =========================
 
 POLL_INTERVAL = float(
-    os.getenv("POLL_INTERVAL", "10")
+    os.getenv("POLL_INTERVAL", "1")
 )
 
 REQUEST_RETRIES = int(os.getenv("REQUEST_RETRIES", "3"))
 REQUEST_RETRY_BACKOFF = float(os.getenv("REQUEST_RETRY_BACKOFF", "1"))
 
-FAST_POLL_INTERVAL = float(os.getenv("FAST_POLL_INTERVAL", "3"))
+FAST_POLL_INTERVAL = float(os.getenv("FAST_POLL_INTERVAL", "1"))
 FAST_POLL_WINDOWS = os.getenv(
     "FAST_POLL_WINDOWS",
     "06:20-06:30,07:30-07:40,08:20-08:30,09:10-09:20,"

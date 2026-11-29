@@ -128,7 +128,7 @@ https://你的域名/wechat-webhook/你的secret
 
 ## 配置和数据
 
-配置模板在 `.env.example`。重要变量包括 `POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`RAPIDAPI_NBA_KEY`、`NTFY_TOPIC` 和 `WECHAT_WEBHOOK_*`。
+配置模板在 `.env.example`。重要变量包括 `POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`RAPIDAPI_NBA_KEY`、`NTFY_TOPIC` 和 `WECHAT_WEBHOOK_*`。当前班牌历史接口默认每 1 秒轮询一次；不要再低于 1 秒，避免触发接口限流。
 
 `.env`、SQLite 数据库、日志和临时附件都不应提交。正式机器人和终端模拟使用不同数据库。
 
