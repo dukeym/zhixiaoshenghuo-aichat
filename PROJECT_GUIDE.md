@@ -78,7 +78,7 @@ https://api.moonshot.cn/v1/tools/search_pro
 
 ```env
 MOONSHOT_API_KEY=...
-KIMI_MODEL=moonshot-v1-8k
+KIMI_MODEL=kimi-k3.1-pro
 ```
 
 Kimi Key 只放在本机 `.env`，不能写入代码、README 或 Git。搜索默认使用 Kimi Basic，运行期间可用 `/switch search kimi_basic` 或 `/switch search kimi_pro` 切换；选择会保存到 SQLite 设置中，重启后恢复。
