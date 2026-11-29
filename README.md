@@ -1,6 +1,8 @@
 # 智校生活 AI 聊天助手
 
-运行在钉钉智校生活电子班牌上的 Python AI 助手。程序轮询班牌聊天历史，调用 DeepSeek 或 Xiaomi MiMo 回复，并支持天气、搜索、NBA、电子宠物、定时任务、ntfy 联系人转发和微信通知 Webhook。
+运行在钉钉智校生活电子班牌上的 Python AI 助手。程序轮询班牌聊天历史，调用 DeepSeek、Xiaomi MiMo 或 Kimi 回复，并支持 Tavily/Kimi 联网搜索、天气、NBA、电子宠物、定时任务、ntfy 联系人转发和微信通知 Webhook。
+
+完整交接说明见 [PROJECT_GUIDE.md](PROJECT_GUIDE.md)。新接手的人应先读该文件，再修改代码。
 
 ## 快速开始
 
@@ -32,11 +34,11 @@ python terminal_chat.py
 
 `message_processor.py`：拉取消息和去重。
 
-`deepseek_api.py`：DeepSeek/MiMo 切换、重试、编码清理和 tool_call 处理。
+`deepseek_api.py`：DeepSeek/MiMo/Kimi 聊天切换、重试、编码清理和 tool_call 处理。
 
 `weather.py`：天气查询。
 
-`web_search.py`：Tavily 等联网搜索兼容逻辑。
+`web_search.py`：Tavily、Kimi Basic、Kimi Pro 联网搜索兼容逻辑。
 
 `nba.py`：独立 NBA 模块，使用 RapidAPI，不经过 AI；详见 [NBA.md](NBA.md)。
 
@@ -55,8 +57,12 @@ python terminal_chat.py
 ```text
 /help
 /model
-/switch deepseek
-/switch xiaomimimo
+/switch chat deepseek
+/switch chat xiaomimimo
+/switch chat kimi
+/switch search tavily
+/switch search kimi_basic
+/switch search kimi_pro
 /weather
 /weather hourly
 /weather day 7
@@ -71,6 +77,8 @@ python terminal_chat.py
 ```
 
 模块帮助：`/task help`、`/weather help`、`/nba help`、`/m help`、`/mset help`、`/search help`、`/price help`、`/model help`、`/stats help`。
+
+`/switch chat` 和 `/switch search` 可以查看当前选择；`/model` 同时显示聊天模型和搜索模型。Kimi 聊天使用 `MOONSHOT_API_KEY`，Kimi 搜索使用同一个 Key；Basic 和 Pro 分别对应 Kimi 的两个搜索接口。
 
 ## 定时任务
 
@@ -121,7 +129,7 @@ https://你的域名/wechat-webhook/你的secret
 
 ## 配置和数据
 
-配置模板在 `.env.example`。重要变量包括 `POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`RAPIDAPI_NBA_KEY`、`NTFY_TOPIC` 和 `WECHAT_WEBHOOK_*`。
+配置模板在 `.env.example`。重要变量包括 `POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`RAPIDAPI_NBA_KEY`、`NTFY_TOPIC` 和 `WECHAT_WEBHOOK_*`。
 
 `.env`、SQLite 数据库、日志和临时附件都不应提交。正式机器人和终端模拟使用不同数据库。
 

@@ -1,0 +1,166 @@
+# 项目交接与运行说明
+
+## 1. 项目用途
+
+这是一个运行在钉钉智校生活电子班牌上的 Python 聊天助手。正式入口是 `bot.py`，它持续轮询班牌消息；收到用户消息后，由 `AIService` 分发命令、组织上下文、调用聊天模型，并通过班牌接口发送回复。
+
+项目还包含一条独立的微信通知链路：手机短信转发器通过 HTTPS POST 调用 Webhook，Webhook 只筛选包含“班主任”的通知，清理短信转发器附带的元数据后，直接发送到班牌，不经过 AI。
+
+## 2. 运行架构
+
+```text
+智校生活班牌 ←→ bot.py
+                 ├─ MessageProcessor → ChatAPI → 班牌历史/发送接口
+                 ├─ AIService → DeepSeek / MiMo / Kimi 聊天
+                 ├─ WebSearch → Tavily / Kimi Basic / Kimi Pro
+                 ├─ WeatherService → 天气 API
+                 ├─ NBAService → RapidAPI，独立于 AI
+                 ├─ PetService → SQLite 电子宠物与任务
+                 ├─ MessageBridge → ntfy 联系人转发
+                 └─ WeChatWebhook ← Cloudflare Tunnel ← 手机短信转发器
+```
+
+## 3. 启动、停止和状态
+
+正式服务：
+
+```bash
+service zhixiaoshenghuo-aichat start
+service zhixiaoshenghuo-aichat stop
+service zhixiaoshenghuo-aichat restart
+service zhixiaoshenghuo-aichat status
+```
+
+Cloudflare Tunnel：
+
+```bash
+service cloudflared start
+service cloudflared restart
+service cloudflared status
+cloudflared tunnel info zhixiaoshenghuo-aichat
+```
+
+两个服务都必须运行。前者监听本机 `127.0.0.1:8080`，后者把公网 HTTPS 请求转发到该端口。两个服务的 SysV 启动脚本都使用常驻守护方式，进程退出后会自动重启。
+
+## 4. 模型和搜索切换
+
+聊天模型：
+
+```text
+/switch chat deepseek
+/switch chat xiaomimimo
+/switch chat kimi
+/switch chat
+```
+
+搜索模型：
+
+```text
+/switch search tavily
+/switch search kimi_basic
+/switch search kimi_pro
+/switch search
+```
+
+查看完整状态：
+
+```text
+/model
+```
+
+Kimi 聊天使用 OpenAI 兼容接口 `https://api.moonshot.cn/v1/chat/completions`；Kimi 搜索使用：
+
+```text
+https://api.moonshot.cn/v1/tools/search
+https://api.moonshot.cn/v1/tools/search_pro
+```
+
+对应配置：
+
+```env
+MOONSHOT_API_KEY=...
+KIMI_MODEL=moonshot-v1-8k
+```
+
+Kimi Key 只放在本机 `.env`，不能写入代码、README 或 Git。搜索默认由 `SEARCH_PROVIDER` 决定，运行期间可用 `/switch search ...` 切换；选择会保存到 SQLite 设置中，重启后恢复。
+
+## 5. 微信通知 Webhook
+
+当前公网地址：
+
+```text
+https://webhook.dukeym.sryze.cc/wechat-webhook/<WECHAT_WEBHOOK_SECRET>
+```
+
+短信转发器设置：
+
+- 方法：`POST`
+- JSON 模板：`{"text":"[msg]"}`
+
+处理步骤：
+
+1. 校验 secret 路径。
+2. 解析 JSON 的 `text`、`msg` 或 `message` 字段。
+3. 内容不含 `WECHAT_WEBHOOK_KEYWORD` 时返回 `ignored`，不发送。
+4. 内容匹配时提取“班主任”正文，尽量去掉应用名、条数、发送者、UID 和通知时间等元数据。
+5. 加上 `[微信] 时间` 标记。
+6. 超过班牌单条约 150 字时自动拆分后依次发送。
+
+Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`，不调用聊天模型，也不写入普通 AI 对话上下文。
+
+## 6. 配置和数据
+
+`.env.example` 是配置模板，`.env` 是本机真实配置，禁止提交。关键配置分为：
+
+- 班牌：`CHAT_BASE_URL`、授权信息、学生和监护人标识。
+- 聊天模型：`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`MIMO_API_KEY`、`MIMO_MODEL`、`MOONSHOT_API_KEY`、`KIMI_MODEL`。
+- 搜索：`SEARCH_ENABLED`、`SEARCH_PROVIDER`、`TAVILY_API_KEY`、`SEARCH_MAX_RESULTS`、`SEARCH_TIMEOUT`。
+- 运行：`POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`。
+- Webhook：`WECHAT_WEBHOOK_HOST`、`WECHAT_WEBHOOK_PORT`、`WECHAT_WEBHOOK_SECRET`、`WECHAT_WEBHOOK_KEYWORD`。
+
+SQLite 数据库、日志、虚拟环境和临时附件不属于源代码，不要提交。正式机器人和终端模式使用不同数据库。
+
+## 7. 测试和排查
+
+基础检查：
+
+```bash
+python -m py_compile *.py
+python -m unittest discover
+git diff --check
+service zhixiaoshenghuo-aichat status
+service cloudflared status
+cloudflared tunnel info zhixiaoshenghuo-aichat
+```
+
+本地 Webhook 安全测试（不含关键词，不会发送班牌消息）：
+
+```bash
+curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"测试通知"}'
+```
+
+常见错误：
+
+- Cloudflare 530：Tunnel 没有活动连接器，先检查 `cloudflared tunnel info`。
+- Cloudflare 502：Tunnel 在线但 `bot.py` 没监听 8080，检查聊天助手服务和本地 curl。
+- 证书错误：检查 Cloudflare zone 是否 Active、Universal SSL 和橙色代理状态。
+- 103：班牌授权、Cookie 或登录信息失效。
+- Kimi 切换失败：检查 `.env` 是否有 `MOONSHOT_API_KEY`，重启服务后再试。
+- 搜索无结果：检查搜索开关、Key、搜索服务选择和日志中的 API 错误。
+
+## 8. 新功能开发规范
+
+每个新功能至少同时完成：
+
+1. 在 README 的命令/配置/功能部分增加用户说明。
+2. 在本文件增加用途、数据流、配置项、启动方式、失败表现和排查方法。
+3. 在 `ai_service.py` 的命令表和对应模块帮助中登记新命令。
+4. 增加最小可运行测试或静态检查。
+5. 更新 `.env.example`，但不提交真实密钥。
+6. 提交信息说明功能目的，并在重启服务前确认 `git diff --check` 通过。
+
+## 9. 接手顺序
+
+先读本文件和 README，再读 `config.py`、`bot.py`、`ai_service.py`。涉及模型时读 `deepseek_api.py` 和 `web_search.py`；涉及微信转发时读 `wechat_webhook.py`、`message_sender.py` 和 Cloudflare Tunnel 配置。
