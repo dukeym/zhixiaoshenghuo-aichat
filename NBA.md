@@ -4,29 +4,22 @@
 
 NBA 功能的主要代码在 `nba.py`，通过 `ai_service.py` 注册为独立的 `/nba` 命令。
 
-这个功能不经过 AI 判断比分，所有比赛数据都直接来自 RapidAPI，避免模型输出 Markdown、tool_call 或编造比分。
+这个功能不经过 AI 判断比分，比赛数据来自 ESPN 公开记分牌接口（RapidAPI 作为备用），避免模型输出 Markdown、tool_call 或编造比分。
 
 ## 使用的接口
 
-RapidAPI 接口：
+主用 ESPN 公开记分牌接口，不需要 key、没有调用额度：
 
 ```text
-https://nba-api-free-data.p.rapidapi.com
+https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=YYYYMMDD
+https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=YYYYMMDD-YYYYMMDD
 ```
 
-实际使用的记分板接口：
+单日查询用第一种，`/nba` 和 `/nba team` 要回溯 30 天，用第二种一次取回整段，比逐天请求快得多。
 
-```text
-/nba-scoreboard-by-date?date=YYYYMMDD
-```
+备用数据源仍是 RapidAPI（`/nba-scoreboard-by-date?date=YYYYMMDD`），只在 ESPN 不可达时使用；它的免费套餐每月 100 次，用尽会返回 429 和 `You have exceeded the MONTHLY quota`。
 
-这里的日期按照美国时间传给接口。例如：
-
-```text
-/nba-scoreboard-by-date?date=20261126
-```
-
-表示美国时间 2026 年 11 月 26 日的比赛。
+日期一律按美国时间。ESPN 返回的时间戳是 UTC，程序按美东（UTC-5）折算成比赛日。
 
 ## 命令
 
@@ -36,7 +29,7 @@ https://nba-api-free-data.p.rapidapi.com
 /nba
 ```
 
-程序从当天开始向前逐天查询，最多查询 30 天，找到最近一天包含已结束比赛的日期后返回全部最终比分。
+程序一次请求取回最近 30 天的全部比赛，挑出已结束的，返回其中最新一天的最终比分。
 
 输出示例：
 
@@ -89,11 +82,13 @@ RapidAPI 返回每场比赛的球队、比分和状态。程序会：
 
 ## 配置
 
-本地 `.env` 需要配置：
+主用 ESPN 不需要任何配置。想保留备用数据源时再填：
 
 ```text
 RAPIDAPI_NBA_KEY=你的 RapidAPI key
 ```
+
+不填也能正常查询，只是 ESPN 挂掉时没有兜底。
 
 配置读取位置是 `config.py`：
 
@@ -107,6 +102,7 @@ RAPIDAPI_NBA_KEY = os.getenv("RAPIDAPI_NBA_KEY", "")
 
 - 不要让 AI 参与比分解析或生成。
 - 日期参数必须使用美国日期，而不是北京时间日期。
-- RapidAPI 免费套餐请求次数有限，避免无意义地重复查询。
+- 主用 ESPN 免费且无额度限制；备用接口 RapidAPI 每月只有 100 次，别当主力用。
+- 2026-12 曾因 RapidAPI 月度额度用尽导致 `/nba` 全部失败（429），这就是把主数据源换成 ESPN 的原因。
 - 新增球队时，需要在 `NBAService.TEAM_NAMES` 中补充中文名。
 - 输出必须继续保持普通纯文本，不要使用 Markdown 表格或代码块。

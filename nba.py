@@ -1,6 +1,6 @@
-"""NBA 查询模块，直接使用 RapidAPI 的 NBA API Free Data。"""
+"""NBA 查询模块，优先用 ESPN 公开记分牌接口，RapidAPI 作为备用。"""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import time
 
 import requests
@@ -9,7 +9,9 @@ import config
 
 
 class NBAService:
+    ESPN_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
     BASE_URL = "https://nba-api-free-data.p.rapidapi.com"
+    LOOKBACK_DAYS = 30
     TEAM_NAMES = {
         "Atlanta Hawks": "老鹰", "Boston Celtics": "凯尔特人",
         "Brooklyn Nets": "篮网", "Charlotte Hornets": "黄蜂",
@@ -38,8 +40,6 @@ class NBAService:
 
     def query(self, argument=""):
         argument = argument.strip()
-        if not config.RAPIDAPI_NBA_KEY:
-            return "NBA 查询还没有配置 RAPIDAPI_NBA_KEY。"
         if not argument:
             return self.latest_result()
         parts = argument.split(None, 1)
@@ -72,41 +72,88 @@ class NBAService:
 
     def latest_result(self):
         today = date.today()
-        failed_requests = 0
-        for offset in range(0, 31):
-            target = today - timedelta(days=offset)
-            events = self._events(target)
-            if events is None:
-                failed_requests += 1
-                continue
-            completed = [event for event in events if self._completed(event)]
-            if completed:
-                return self._format_events(target, completed, "最近一次有最终比分")
-        if failed_requests == 31:
+        events = self._events_since(today - timedelta(days=self.LOOKBACK_DAYS), today)
+        if events is None:
             return "NBA 接口暂时无法连接，请稍后重试。"
-        return "最近 30 天没有找到已结束的 NBA 比赛。"
+        completed = [event for event in events if self._completed(event)]
+        if not completed:
+            return f"最近 {self.LOOKBACK_DAYS} 天没有找到已结束的 NBA 比赛。"
+        latest = max(self._event_day(event) for event in completed)
+        day_events = [event for event in completed if self._event_day(event) == latest]
+        day_events.sort(key=lambda event: event.get("date", ""))
+        return self._format_events(latest, day_events, "最近一次有最终比分")
 
     def _team_result(self, keyword):
         keyword = keyword.lower()
-        for offset in range(0, 31):
-            target = date.today() - timedelta(days=offset)
-            events = self._events(target)
-            if events is None:
-                continue
-            matched = []
-            for event in events:
-                text = event.get("name", "").lower()
-                competitors = self._competitors(event)
-                names = " ".join(str(c.get("team", {}).get("displayName", "")) for c in competitors).lower()
-                abbreviations = " ".join(str(c.get("team", {}).get("abbreviation", "")) for c in competitors).lower()
-                if keyword in text or keyword in names or keyword == abbreviations:
-                    matched.append(event)
-            if matched:
-                return self._format_events(target, matched, f"球队：{keyword}")
-        return f"最近 30 天没有找到包含“{keyword}”的 NBA 比赛。"
+        today = date.today()
+        events = self._events_since(today - timedelta(days=self.LOOKBACK_DAYS), today)
+        if events is None:
+            return "NBA 接口暂时无法连接，请稍后重试。"
+        matched = [event for event in events if self._matches(event, keyword)]
+        if not matched:
+            return f"最近 {self.LOOKBACK_DAYS} 天没有找到包含“{keyword}”的 NBA 比赛。"
+        latest = max(self._event_day(event) for event in matched)
+        day_events = [event for event in matched if self._event_day(event) == latest]
+        day_events.sort(key=lambda event: event.get("date", ""))
+        return self._format_events(latest, day_events, f"球队：{keyword}")
+
+    @classmethod
+    def _matches(cls, event, keyword):
+        """按事件标题、球队全名或缩写匹配，keyword 需先转小写。"""
+        if keyword in (event.get("name") or "").lower():
+            return True
+        for competitor in cls._competitors(event):
+            team = competitor.get("team") or {}
+            if keyword in str(team.get("displayName", "")).lower():
+                return True
+            if keyword == str(team.get("abbreviation", "")).lower():
+                return True
+        return False
+
+    def _fetch_espn(self, dates):
+        """取 ESPN 记分牌，dates 支持 20261218 或 20261201-20261218。"""
+        for attempt in range(3):
+            try:
+                response = requests.get(
+                    self.ESPN_URL,
+                    params={"dates": dates},
+                    timeout=config.SEARCH_TIMEOUT,
+                    headers={"User-Agent": "ai-chat-bot"},
+                )
+                response.raise_for_status()
+                return response.json().get("events") or []
+            except Exception:
+                if attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+        return None
 
     def _events(self, target):
-        for attempt in range(3):
+        events = self._fetch_espn(target.strftime("%Y%m%d"))
+        if events is not None:
+            return events
+        return self._events_rapidapi(target)
+
+    def _events_since(self, start, end):
+        """一次请求拿回整段时间的比赛；ESPN 不可用时逐天用备用接口补齐。"""
+        events = self._fetch_espn(f"{start:%Y%m%d}-{end:%Y%m%d}")
+        if events is not None:
+            return events
+        collected = []
+        reachable = False
+        day = start
+        while day <= end:
+            daily = self._events_rapidapi(day)
+            if daily is not None:
+                reachable = True
+                collected.extend(daily)
+            day += timedelta(days=1)
+        return collected if reachable else None
+
+    def _events_rapidapi(self, target):
+        """备用数据源，免费额度每月 100 次，用尽会返回 429。"""
+        if not config.RAPIDAPI_NBA_KEY:
+            return None
+        for attempt in range(2):
             try:
                 response = self.session.get(
                     f"{self.BASE_URL}/nba-scoreboard-by-date",
@@ -116,9 +163,19 @@ class NBAService:
                 response.raise_for_status()
                 return (response.json().get("response") or {}).get("Events") or []
             except Exception:
-                if attempt < 2:
+                if attempt < 1:
                     time.sleep(0.5 * (attempt + 1))
         return None
+
+    @staticmethod
+    def _event_day(event):
+        """ESPN 的时间是 UTC，按美东（UTC-5）折算成比赛日。"""
+        raw = event.get("date") or ""
+        try:
+            moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return date.today()
+        return (moment - timedelta(hours=5)).date()
 
     @staticmethod
     def _parse_date(value):

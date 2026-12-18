@@ -14,7 +14,7 @@
                  ├─ AIService → DeepSeek / MiMo / Kimi 聊天
                  ├─ WebSearch → Kimi Basic / Kimi Pro
                  ├─ WeatherService → 天气 API
-                 ├─ NBAService → RapidAPI，独立于 AI
+                 ├─ NBAService → ESPN 记分牌（RapidAPI 备用），独立于 AI
                  ├─ PetService → SQLite 电子宠物与任务
                  ├─ MessageBridge → ntfy 联系人转发
                  ├─ WeChatWebhook ← Cloudflare Tunnel ← 手机短信转发器
