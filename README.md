@@ -128,6 +128,12 @@ python terminal_chat.py
 
 绑定后默认只接收之后的新消息。加上 `-H`、`-hist` 或 `-history` 会在绑定后补发当天 0 点以来 ntfy 缓存的消息，选项放在主题名前后都可以；已经转发过的消息会自动去重。`/mset -h` 可查看模块帮助。
 
+### 自建 ntfy 服务（国内访问）
+
+`ntfy.sh` 在国内时通时不通，所以服务端已经自建了一个 ntfy 实例，公网地址 `https://ntfy.dukeym.sryze.cc`，通过 Cloudflare Tunnel 暴露，只改 `.env` 里的 `NTFY_BASE_URL` 即可切换，代码无需改动。
+
+手机端需要在 ntfy App 里把 **Server URL** 改成 `https://ntfy.dukeym.sryze.cc`（或直接在浏览器 / 微信里打开 `https://ntfy.dukeym.sryze.cc/主题名` 收发），主题名不变。部署细节见 [NTFY.md](NTFY.md)。
+
 ## 微信 Webhook
 
 短信转发器选择 POST，消息模板填写：

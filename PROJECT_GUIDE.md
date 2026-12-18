@@ -122,6 +122,17 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 
 绑定参数支持 `-H`、`-hist`、`-history`（可放在主题名前后），用于补发当天 0 点以来 ntfy 服务器缓存的消息；收到的消息 ID 保存在 `message_bridge.db` 的 `received_messages` 表中，避免重复转发。`/mset -h` 查看模块帮助。
 
+### 6.1 ntfy 服务端：自建
+
+官方 `ntfy.sh` 在国内时通时不通，所以服务端自建了 ntfy 实例，公网地址 `https://ntfy.dukeym.sryze.cc`，由 Cloudflare Tunnel 转发到本机 `127.0.0.1:2586`，`/etc/init.d/ntfy` 常驻。
+
+- 所有地址都从 `config.NTFY_BASE_URL` 拼出（`message_bridge.py` 第 140/198/229/273 行），换服务端只改 `.env` 一行，不动代码；
+- 现网 `.env` 已设为 `NTFY_BASE_URL=https://ntfy.dukeym.sryze.cc`；
+- 手机端需要在 App 里把 Server URL 改成同一地址（或用浏览器直接开 `https://ntfy.dukeym.sryze.cc/主题名`），主题名不变；
+- iOS 后台推送依赖 `upstream-base-url: https://ntfy.sh`（服务端配置里已指向上游中继），Android 走自己的 WSS 不需要。
+
+部署、验证与排查步骤见 [NTFY.md](NTFY.md)。
+
 ## 7. 分段消息拼接
 
 班牌输入框有字数限制，`message_assembler.py` 负责把连续几条拼成一条再交给 AI。
