@@ -272,7 +272,23 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 
 常见错误：
 
-- Cloudflare 530：Tunnel 没有活动连接器，先检查 `cloudflared tunnel info`。本机网络会把 DNS 解析成 `198.18.x.x` 假 IP，QUIC 走不通，`/etc/cloudflared/config.yml` 必须保留 `protocol: http2`；日志里出现 `failed to dial to edge with quic` 就是这个原因。
+- Cloudflare 530 / 1033：Tunnel 没有活动连接器，先看 `/var/log/cloudflared.err`。本机 DNS 会被上游（路由器 fake-ip）劫持成 `198.18.x.x` 假 IP，QUIC 和 TLS 握手都会失败（`failed to dial to edge with quic`、`TLS handshake with edge error: EOF`、`no free edge addresses left to resolve to`）。两道保险都要有：
+  1. `/etc/cloudflared/config.yml` 保留 `protocol: http2`；
+  2. `/etc/hosts` 固定真实边缘 IP（真实 IP 用 DoH 查：`curl -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=region1.v2.argotunnel.com&type=A'`）：
+
+```text
+198.41.192.7    region1.v2.argotunnel.com
+198.41.192.27   region1.v2.argotunnel.com
+198.41.192.227  region1.v2.argotunnel.com
+198.41.192.107  region1.v2.argotunnel.com
+198.41.200.43   region2.v2.argotunnel.com
+198.41.200.113  region2.v2.argotunnel.com
+198.41.200.23   region2.v2.argotunnel.com
+198.41.200.63   region2.v2.argotunnel.com
+```
+
+  改完 `service cloudflared restart`，日志里出现 `Registered tunnel connection` 才算好。根因在路由器（Clash 类 fake-ip 模式），要彻底解决得把服务器 IP 排除出 fake-ip 或改直连 DNS。
+- `service cloudflared restart` 之后起不来：这台机器 `/proc` 权限受限，老 init.d 用的 `start-stop-daemon` 会静默失败。现在的 `/etc/init.d/cloudflared` 改成 `setsid nohup + pidfile` 写法（改前文件留了 `.bak-*`），`service cloudflared start|stop|restart|status` 都可用。
 - Cloudflare 502：Tunnel 在线但 `bot.py` 没监听 8080，检查聊天助手服务和本地 curl。
 - 证书错误：检查 Cloudflare zone 是否 Active、Universal SSL 和橙色代理状态。
 - 103：班牌授权、Cookie 或登录信息失效。
