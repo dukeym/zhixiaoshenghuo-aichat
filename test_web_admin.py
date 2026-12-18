@@ -146,6 +146,32 @@ class WebAdminTest(unittest.TestCase):
         data = self.client.get("/api/status").get_json()
         self.assertEqual(data["account"]["id"], "default")
 
+    def test_legacy_admin_session_without_role_recovers(self):
+        """升级前登录的 cookie 里没有 role，不能被当成访客。"""
+        self.login()
+        with self.client.session_transaction() as sess:
+            sess.pop("role", None)
+            self.assertEqual(sess.get("user"), USER)
+        data = self.client.get("/api/status").get_json()
+        self.assertFalse(data["restricted"])
+        self.assertEqual(data["account"]["id"], "default")
+        self.assertEqual(data["account"]["name"], config.WEB_ACCOUNT_NAME)
+        accounts = self.client.get("/api/accounts").get_json()
+        self.assertEqual(len(accounts["accounts"]), 1)
+        # 角色已经回填进 session
+        with self.client.session_transaction() as sess:
+            self.assertEqual(sess.get("role"), "admin")
+
+    def test_legacy_guest_session_without_role_stays_guest(self):
+        self.guest_login()
+        with self.client.session_transaction() as sess:
+            sess.pop("role", None)
+        data = self.client.get("/api/status").get_json()
+        self.assertTrue(data["restricted"])
+        self.assertEqual(self.client.get("/api/messages").status_code, 403)
+        with self.client.session_transaction() as sess:
+            self.assertEqual(sess.get("role"), "guest")
+
     def test_no_password_means_open_access(self):
         app = web_admin.create_app(
             service=None, database=self.db, username=USER, password=""

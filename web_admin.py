@@ -105,7 +105,19 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
         )
 
     def current_role() -> str:
-        return session.get("role") or ""
+        """当前登录身份的角色。
+
+        老版本登录过的 session 里没有 role（升级前只存了用户名），这里按库里
+        的角色回填一次，避免把管理员当成访客、把班牌显示成"未绑定"。
+        """
+        role = session.get("role") or ""
+        if role:
+            return role
+        record = users.get(session.get("user") or "")
+        role = (record or {}).get("role", "")
+        if role:
+            session["role"] = role
+        return role
 
     def is_admin() -> bool:
         return current_role() == web_auth.ROLE_ADMIN
@@ -182,6 +194,9 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
             return None
         record = users.get(session.get("user") or "")
         if record:
+            # 角色以库里为准，并顺手补回 session（老 cookie 没有 role 字段）
+            if session.get("role") != record["role"]:
+                session["role"] = record["role"]
             if record["role"] != web_auth.ROLE_ADMIN and request.path in GUEST_BLOCKED_PATHS:
                 return jsonify({"ok": False, "error": "当前账号没有这项权限"}), 403
             return None
