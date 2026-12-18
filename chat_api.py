@@ -135,6 +135,10 @@ class ChatAPI:
         """
         self.last_cookie_refresh = time.time()
         ok = False
+        # 先清掉旧 Cookie 再调登录接口：抓包里的登录请求本身不带 Cookie，
+        # 带旧 acw_tc 时服务端认为没过期可能就不下发新的；清掉后服务端必定
+        # Set-Cookie 下发一个新的 acw_tc，再由 Session 收集并回写数据库。
+        self.session.cookies.clear()
         if self.ding_corp_id and self.guardian_id:
             try:
                 response = self.session.post(
