@@ -23,6 +23,7 @@ DEFAULT_ACCOUNT_ROLE = "家长账号"
 COLUMNS = (
     "id",
     "name",
+    "alias",
     "role",
     "owner",
     "enabled",
@@ -58,6 +59,7 @@ class AccountStore:
                 CREATE TABLE IF NOT EXISTS chat_accounts (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL DEFAULT '',
+                    alias TEXT NOT NULL DEFAULT '',
                     role TEXT NOT NULL DEFAULT '',
                     owner TEXT NOT NULL DEFAULT '',
                     enabled INTEGER NOT NULL DEFAULT 1,
@@ -75,6 +77,15 @@ class AccountStore:
                 )
                 """
             )
+            # 老库升级：补上 alias 列（班牌互聊用的短名，如 dym / jbx）。
+            columns = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(chat_accounts)").fetchall()
+            }
+            if "alias" not in columns:
+                conn.execute(
+                    "ALTER TABLE chat_accounts ADD COLUMN alias TEXT NOT NULL DEFAULT ''"
+                )
             conn.commit()
 
     @staticmethod
@@ -123,6 +134,38 @@ class AccountStore:
             rows = conn.execute(sql).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
+    def find_by_alias(self, name: str, enabled_only: bool = True) -> dict | None:
+        """按互聊短名（alias）或账号 id 找账号，dym / jbx 这类叫法都走这里。"""
+        key = str(name or "").strip().lower()
+        if not key:
+            return None
+        sql = (
+            "SELECT * FROM chat_accounts WHERE (lower(alias) = ? OR lower(id) = ?)"
+        )
+        if enabled_only:
+            sql += " AND enabled = 1"
+        sql += " LIMIT 1"
+        with self._connect() as conn:
+            row = conn.execute(sql, (key, key)).fetchone()
+        return self._row_to_dict(row) if row else None
+
+    def set_alias(self, account_id: str, alias: str) -> dict | None:
+        """设置互聊短名；同名会被拒绝（ValueError），避免两个账号抢一个前缀。"""
+        alias = str(alias or "").strip().lower()
+        if alias:
+            occupied = self.find_by_alias(alias, enabled_only=False)
+            if occupied and occupied["id"] != account_id:
+                raise ValueError(f"短名 {alias} 已被账号 {occupied['name'] or occupied['id']} 占用")
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE chat_accounts SET alias = ?, "
+                "updated_at = strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime') "
+                "WHERE id = ?",
+                (alias, account_id),
+            )
+            conn.commit()
+        return self.get(account_id)
+
     def upsert_account(self, account: dict) -> dict:
         """新增或整体更新一个班牌账号（不改动未提供的字段）。"""
         account_id = str(account.get("id") or "").strip()
@@ -131,6 +174,7 @@ class AccountStore:
         fields = [
             "id",
             "name",
+            "alias",
             "role",
             "owner",
             "enabled",

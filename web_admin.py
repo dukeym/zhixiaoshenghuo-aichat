@@ -10,6 +10,7 @@
 
 import logging
 import os
+import re
 import secrets
 import time
 from datetime import datetime, timedelta
@@ -18,6 +19,7 @@ from threading import Lock, Thread
 
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory, session, stream_with_context
 
+import board_relay
 import chat_accounts
 import config
 import runtime_switches
@@ -81,6 +83,11 @@ GUEST_BLOCKED_PATHS = {
     "/api/messages",
     "/api/log",
     "/api/accounts/select",
+    "/api/accounts/alias",
+    "/api/pairs",
+    "/api/pairs/toggle",
+    "/api/pairs/delete",
+    "/api/relay-log",
 }
 UNBOUND_ACCOUNT = {"id": "", "name": "未绑定班牌", "role": "访客账号"}
 
@@ -142,6 +149,7 @@ def create_app(service=None, database=None, username=None, password=None, termin
             {
                 "id": item["id"],
                 "name": item["name"] or item["id"],
+                "alias": item.get("alias") or "",
                 "role": item.get("role") or "班牌账号",
             }
             for item in items
@@ -327,6 +335,109 @@ def create_app(service=None, database=None, username=None, password=None, termin
     def logout():
         session.clear()
         return jsonify({"ok": True})
+
+    # ---------- 班牌互聊（#dym 内容 / ##pair dym） ----------
+
+    relay_store = board_relay.RelayStore(
+        getattr(db, "db_path", chat_accounts.DEFAULT_DB)
+    )
+
+    def relay_accounts() -> list[dict]:
+        return [
+            dict(item, ready=bool(item.get("alias")))
+            for item in account_list()
+        ]
+
+    def relay_label(account_id: str) -> str:
+        item = account_store.get(account_id) or {}
+        return item.get("alias") or item.get("name") or account_id
+
+    @app.get("/api/pairs")
+    def pairs_list():
+        if not is_admin():
+            return jsonify({"ok": False, "error": "只有管理员能管理互聊配对"}), 403
+        pairs = []
+        for pair in relay_store.list_pairs():
+            pairs.append(
+                dict(
+                    pair,
+                    label_a=relay_label(pair["account_a"]),
+                    label_b=relay_label(pair["account_b"]),
+                )
+            )
+        return jsonify(
+            {
+                "ok": True,
+                "pairs": pairs,
+                "accounts": relay_accounts(),
+                "relay_log": relay_store.list_relay_recent(30),
+            }
+        )
+
+    @app.post("/api/pairs")
+    def pairs_add():
+        if not is_admin():
+            return jsonify({"ok": False, "error": "只有管理员能管理互聊配对"}), 403
+        payload = request.get_json(silent=True) or {}
+        a = str(payload.get("account_a", "")).strip()
+        b = str(payload.get("account_b", "")).strip()
+        allowed = {item["id"] for item in account_list()}
+        if a not in allowed or b not in allowed:
+            return jsonify({"ok": False, "error": "账号不存在或不属于当前身份"}), 400
+        try:
+            pair = relay_store.add_pair(a, b)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True, "pair": pair})
+
+    @app.post("/api/pairs/toggle")
+    def pairs_toggle():
+        if not is_admin():
+            return jsonify({"ok": False, "error": "只有管理员能管理互聊配对"}), 403
+        payload = request.get_json(silent=True) or {}
+        try:
+            pair_id = int(payload.get("id", 0))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "配对 id 不合法"}), 400
+        if not relay_store.set_pair_enabled(pair_id, bool(payload.get("enabled", True))):
+            return jsonify({"ok": False, "error": "没有这个配对"}), 404
+        return jsonify({"ok": True})
+
+    @app.post("/api/pairs/delete")
+    def pairs_delete():
+        if not is_admin():
+            return jsonify({"ok": False, "error": "只有管理员能管理互聊配对"}), 403
+        payload = request.get_json(silent=True) or {}
+        try:
+            pair_id = int(payload.get("id", 0))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "配对 id 不合法"}), 400
+        if not relay_store.delete_pair(pair_id):
+            return jsonify({"ok": False, "error": "没有这个配对"}), 404
+        return jsonify({"ok": True})
+
+    @app.post("/api/accounts/alias")
+    def accounts_alias():
+        if not is_admin():
+            return jsonify({"ok": False, "error": "只有管理员能设置短名"}), 403
+        payload = request.get_json(silent=True) or {}
+        account_id = str(payload.get("id", "")).strip()
+        alias = str(payload.get("alias", "")).strip().lower()
+        if account_id not in {item["id"] for item in account_list()}:
+            return jsonify({"ok": False, "error": "账号不存在"}), 400
+        if alias and not re.fullmatch(r"[a-z0-9_]{1,10}", alias):
+            return jsonify({"ok": False, "error": "短名只能用字母、数字、下划线，最多 10 位"}), 400
+        try:
+            account_store.set_alias(account_id, alias)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return jsonify({"ok": True, "alias": alias})
+
+    @app.get("/api/relay-log")
+    def relay_log():
+        if not is_admin():
+            return jsonify({"ok": False, "error": "只有管理员能看转发记录"}), 403
+        return jsonify({"ok": True, "items": relay_store.list_relay_recent(100)})
 
     def build_status() -> dict:
         provider = (

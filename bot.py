@@ -5,6 +5,7 @@ import config
 import runtime_switches
 import web_admin
 from ai_service import AIService
+from board_relay import RelayService
 from chat_accounts import AccountStore, DEFAULT_ACCOUNT_ID
 from database import Database
 from message_assembler import MessageAssembler
@@ -97,7 +98,7 @@ def build_pollers(db):
     return pollers
 
 
-def poll_account(poller, ai, ai_send: bool):
+def poll_account(poller, ai, ai_send: bool, relay=None):
     """轮询一个班牌账号并处理它的新消息。"""
     processor = poller["processor"]
     assembler = poller["assembler"]
@@ -128,6 +129,27 @@ def poll_account(poller, ai, ai_send: bool):
                             processor.account_name, assembler.pending_chars())
                 continue
             message = dict(message, messageContent=assembled.text)
+
+            # 班牌互聊：#dym 内容 / ##pair dym / ##off，命中就不进 AI
+            if relay is not None:
+                outcome = relay.handle(
+                    account_id,
+                    assembled.text,
+                    message["messageGuid"],
+                    send_enabled=ai_send,
+                )
+                if outcome.handled:
+                    if outcome.reply and ai_send:
+                        for part in split_message(outcome.reply, 150):
+                            processor.api.send_message(part)
+                    processor.db.mark_processed(message["messageGuid"], account_id)
+                    processor.db.mark_replied(message["messageGuid"], account_id)
+                    logger.info(
+                        "[%s] 互聊指令已处理：%s",
+                        processor.account_name,
+                        outcome.reply or "已转发",
+                    )
+                    continue
 
             reply = ai.reply_to(message, account_id=account_id)
 
@@ -184,6 +206,14 @@ def main():
 
     runtime_switches.setup(db)
     ai = AIService(db=db)
+    relay = RelayService(
+        account_store=AccountStore(db.db_path),
+        senders={
+            poller["processor"].account_id: poller["processor"].api
+            for poller in pollers
+        },
+        db_path=db.db_path,
+    )
     ai.bridge.set_forwarder(primary_processor.api.send_message)
     ai.bridge.restore_active()
     WeChatWebhook(
@@ -227,7 +257,7 @@ def main():
 
             for poller in pollers:
                 try:
-                    poll_account(poller, ai, ai_send)
+                    poll_account(poller, ai, ai_send, relay)
                 except Exception as exc:
                     logger.exception(
                         "[%s] 轮询发生错误: %s；稍后继续尝试",

@@ -304,6 +304,10 @@
   body.guest .nav-item[data-view="messages"],
   body.guest .nav-item[data-view="log"],
   body.guest .admin-only { display: none !important; }
+  .mini-input {
+    width: 110px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--panel-2); color: var(--text); font-size: 13px; font-family: inherit;
+  }
   .pw-form { display: grid; gap: 12px; padding: 16px 15px; }
   .pw-form label { font-size: 12.5px; color: var(--muted); display: block; margin-bottom: 6px; }
   .pw-form input {
@@ -488,6 +492,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 9 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>
       运行日志
     </a>
+    <a class="nav-item admin-only" data-view="pairs" href="#/pairs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12h8"/><path d="M5 8a4 4 0 0 1 4-4h1"/><path d="M19 16a4 4 0 0 1-4 4h-1"/><circle cx="18" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/></svg>
+      班牌互聊
+    </a>
     <a class="nav-item admin-only" data-view="terminal" href="#/terminal">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
       网页终端
@@ -617,6 +625,66 @@
       <div class="panel"><pre class="log" id="log">加载中…</pre></div>
     </section>
 
+    <section class="view admin-only" data-view="pairs">
+      <div class="view-head">
+        <div>
+          <h2>班牌互聊</h2>
+          <p>两个班牌借用各自的家长账号互相转发消息</p>
+        </div>
+        <div class="tools">
+          <button class="ghost" id="pairs-refresh">刷新</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="row">
+          <div class="text">
+            <div class="title">学生怎么用</div>
+            <div class="desc">
+              在班牌上发 <code>#dym 内容</code> 单条转发；发 <code>##pair dym</code> 进入连续互聊，之后直接发内容就一直在转，发 <code>##off</code> 退出（30 分钟没消息也会自动退出）。
+              以 # 或 ## 开头的消息不会触发 AI。
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <div class="row">
+          <div class="text">
+            <div class="title">账号短名</div>
+            <div class="desc">学生发消息时用的名字，只能字母数字下划线，最多 10 位</div>
+          </div>
+        </div>
+        <div id="alias-list"><div class="empty">加载中…</div></div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <div class="row">
+          <div class="text">
+            <div class="title">互聊配对</div>
+            <div class="desc">没建任何配对时默认放开；建了配对之后就只允许配对内的两个班牌互发</div>
+          </div>
+        </div>
+        <div class="tools" style="padding:0 15px 14px">
+          <select class="ghost" id="pair-a"></select>
+          <span style="color:var(--muted)">↔</span>
+          <select class="ghost" id="pair-b"></select>
+          <button class="ghost" id="pair-add">添加配对</button>
+        </div>
+        <div id="pair-list"><div class="empty">加载中…</div></div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <div class="row">
+          <div class="text">
+            <div class="title">最近转发</div>
+            <div class="desc">最新的 30 条，只看成功/失败状态</div>
+          </div>
+        </div>
+        <div id="relay-list"><div class="empty">加载中…</div></div>
+      </div>
+    </section>
+
     <section class="view admin-only" data-view="terminal">
       <div class="view-head">
         <div>
@@ -702,7 +770,7 @@
 <script src="/assets/terminal/addon-fit.min.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "terminal", "account"];
+const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "pairs", "terminal", "account"];
 const state = { status: null, accounts: [], view: "overview", loggedIn: false,
                 session: null, role: "", mustChange: false };
 let toastTimer = null;
@@ -759,6 +827,7 @@ function switchView(name) {
   if (narrow()) setDrawer(false);
   if (name === "messages") loadMessages();
   if (name === "log") loadLog();
+  if (name === "pairs") loadPairs();
   if (name === "terminal") enterTerminal();
   if (name === "account") renderAccountView();
 }
@@ -792,6 +861,142 @@ document.addEventListener("click", (event) => {
 
 window.addEventListener("resize", () => {
   if (!narrow()) setDrawer(false);
+});
+
+/* ---------- 班牌互聊 ---------- */
+function renderAliasList(accounts) {
+  const box = $("alias-list");
+  if (!accounts.length) {
+    box.innerHTML = '<div class="empty">还没有班牌账号</div>';
+    return;
+  }
+  box.innerHTML = accounts.map((item) => `
+    <div class="row">
+      <div class="text">
+        <div class="title">${esc(item.name)}</div>
+        <div class="desc">${esc(item.id)}</div>
+      </div>
+      <div class="tools">
+        <input class="mini-input" id="alias-${esc(item.id)}" value="${esc(item.alias || "")}" placeholder="如 dym">
+        <button class="ghost" data-alias-save="${esc(item.id)}">保存</button>
+      </div>
+    </div>`).join("");
+  box.querySelectorAll("[data-alias-save]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.aliasSave;
+      const alias = ($("alias-" + id).value || "").trim().toLowerCase();
+      try {
+        await api("/api/accounts/alias", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, alias }),
+        });
+        toast(alias ? "短名已保存：" + alias : "短名已清空");
+        loadPairs();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
+function renderPairList(pairs, accounts) {
+  const options = accounts
+    .map((item) => `<option value="${esc(item.id)}">${esc(item.alias || item.name)}</option>`)
+    .join("");
+  ["pair-a", "pair-b"].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    const keep = el.value;
+    el.innerHTML = options || '<option value="">无账号</option>';
+    if (keep) el.value = keep;
+  });
+
+  const box = $("pair-list");
+  if (!pairs.length) {
+    box.innerHTML = '<div class="empty">还没有配对，当前不限制互发</div>';
+    return;
+  }
+  box.innerHTML = pairs.map((pair) => `
+    <div class="row">
+      <div class="text">
+        <div class="title">${esc(pair.label_a)} ↔ ${esc(pair.label_b)}</div>
+        <div class="desc">${pair.enabled ? "生效中" : "已停用"} · 创建于 ${esc(shortTime(pair.created_at))}</div>
+      </div>
+      <div class="tools">
+        <button class="ghost" data-pair-toggle="${pair.id}" data-enabled="${pair.enabled ? 0 : 1}">${pair.enabled ? "停用" : "启用"}</button>
+        <button class="ghost" data-pair-delete="${pair.id}">删除</button>
+      </div>
+    </div>`).join("");
+  box.querySelectorAll("[data-pair-toggle]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api("/api/pairs/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: Number(btn.dataset.pairToggle), enabled: btn.dataset.enabled === "1" }),
+        });
+        loadPairs();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+  box.querySelectorAll("[data-pair-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api("/api/pairs/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: Number(btn.dataset.pairDelete) }),
+        });
+        toast("配对已删除");
+        loadPairs();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
+function renderRelayLog(items) {
+  const box = $("relay-list");
+  if (!items.length) {
+    box.innerHTML = '<div class="empty">还没有转发记录</div>';
+    return;
+  }
+  box.innerHTML = items.map((item) => `
+    <div class="row">
+      <div class="text">
+        <div class="title">${esc(item.from_account)} → ${esc(item.to_account)}</div>
+        <div class="desc">${esc(item.content)}</div>
+      </div>
+      <div class="tools">
+        <span class="hint">${esc(item.status)} · ${esc(shortTime(item.created_at))}</span>
+      </div>
+    </div>`).join("");
+}
+
+async function loadPairs() {
+  try {
+    const data = await api("/api/pairs");
+    renderAliasList(data.accounts || []);
+    renderPairList(data.pairs || [], data.accounts || []);
+    renderRelayLog(data.relay_log || []);
+  } catch (err) {
+    if (err.message !== "unauthorized") toast("互聊配置加载失败：" + err.message, true);
+  }
+}
+
+$("pairs-refresh").addEventListener("click", loadPairs);
+$("pair-add").addEventListener("click", async () => {
+  const a = $("pair-a").value;
+  const b = $("pair-b").value;
+  if (!a || !b) return toast("先选两个班牌账号", true);
+  if (a === b) return toast("不能和自己配对", true);
+  try {
+    await api("/api/pairs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account_a: a, account_b: b }),
+    });
+    toast("配对已添加");
+    loadPairs();
+  } catch (err) { toast(err.message, true); }
 });
 
 /* ---------- 网页终端（Web SSH） ---------- */
