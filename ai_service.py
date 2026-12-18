@@ -128,8 +128,8 @@ class AIService:
             else:
                 config.SEARCH_PROVIDER = saved_search_provider
 
-    def reply_to(self, message: dict) -> str:
-        """针对一条新消息生成回复。"""
+    def reply_to(self, message: dict, account_id: str | None = None) -> str:
+        """针对一条新消息生成回复；account_id 用来隔离各班牌账号的上下文。"""
 
         raw_text = message["messageContent"].strip()
         command = raw_text.lower()
@@ -160,7 +160,7 @@ class AIService:
                 target = self.pending_clear
                 self.pending_clear = None
                 if target == "chat":
-                    self.db.clear_summary()
+                    self.db.clear_summary(account_id)
                     return "聊天长期记忆已清除，原始聊天记录仍然保留。"
                 self.pet.clear()
                 return "电子宠物及其等级、金币、状态已删除。"
@@ -266,7 +266,7 @@ class AIService:
 
         if command == "/stats":
             pet_status = self.pet._status(self.pet._get()) if self.pet.has_pet() else "暂无宠物"
-            return f"聊天消息数：{self.db.get_message_count()}\n宠物：{pet_status}"
+            return f"聊天消息数：{self.db.get_message_count(account_id)}\n宠物：{pet_status}"
 
         if command == "/pet" or command.startswith("/pet "):
             pet_text = message["messageContent"].strip()[4:].strip()
@@ -359,17 +359,17 @@ class AIService:
             self.db.save_setting("active_search_provider", selected)
             return f"已切换搜索模型：{selected}。"
 
-        all_count = self.db.get_message_count()
+        all_count = self.db.get_message_count(account_id)
         if (
             all_count > config.RECENT_MESSAGE_LIMIT
             and all_count % config.SUMMARY_REFRESH_INTERVAL == 0
         ):
-            older = self.db.get_recent_messages(limit=all_count)
+            older = self.db.get_recent_messages(limit=all_count, account_id=account_id)
             older = [item for item in older if not self._is_pet_message(item)]
             older = older[:-config.RECENT_MESSAGE_LIMIT]
             if older:
                 summary = self.deepseek.summarize(
-                    self.db.get_summary(),
+                    self.db.get_summary(account_id),
                     [
                         {
                             "role": (
@@ -381,14 +381,15 @@ class AIService:
                         for item in older
                     ],
                 )
-                self.db.save_summary(summary)
+                self.db.save_summary(summary, account_id)
 
         history = self.db.get_recent_messages(
-            limit=config.RECENT_MESSAGE_LIMIT
+            limit=config.RECENT_MESSAGE_LIMIT,
+            account_id=account_id,
         )
         # 宠物指令属于独立会话，不能进入普通聊天上下文。
         history = [item for item in history if not self._is_pet_message(item)]
-        summary = self.db.get_summary()
+        summary = self.db.get_summary(account_id)
 
         messages = [
             {

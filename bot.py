@@ -5,6 +5,8 @@ import config
 import runtime_switches
 import web_admin
 from ai_service import AIService
+from chat_accounts import AccountStore, DEFAULT_ACCOUNT_ID
+from database import Database
 from message_assembler import MessageAssembler
 from message_processor import MessageProcessor
 from app_logging import get_logger
@@ -75,24 +77,130 @@ def send_daily_weather(processor, ai):
         logger.exception("每日天气发送失败：%s", exc)
 
 
+def build_pollers(db):
+    """按 chat_accounts 表为每个启用的班牌账号建一套 processor + assembler。"""
+    store = AccountStore(db.db_path)
+    accounts = store.list_accounts(enabled_only=True)
+    pollers = []
+    for account in accounts:
+        processor = MessageProcessor(
+            account=account,
+            db=db,
+            account_store=store,
+        )
+        pollers.append(
+            {
+                "processor": processor,
+                "assembler": MessageAssembler(),
+            }
+        )
+    return pollers
+
+
+def poll_account(poller, ai, ai_send: bool):
+    """轮询一个班牌账号并处理它的新消息。"""
+    processor = poller["processor"]
+    assembler = poller["assembler"]
+    account_id = processor.account_id
+
+    # 定时用 authorization 调登录接口换新 Cookie，过期也能自动续上。
+    processor.api.refresh_cookie_if_needed()
+
+    messages = processor.poll()
+
+    for message in messages:
+        logger.info("[%s] 收到新消息 时间=%s 内容=%s ID=%s",
+                    processor.account_name,
+                    message["insertTime"],
+                    message["messageContent"],
+                    message["messageGuid"])
+
+        try:
+            assembled = assembler.feed(message.get("messageContent", ""))
+            if assembled.notice and ai_send:
+                for part in split_message(assembled.notice, 150):
+                    processor.api.send_message(part)
+            if assembled.text is None:
+                # 这一段只是续行，等后续分段，先标记免得重复轮询。
+                processor.db.mark_processed(message["messageGuid"], account_id)
+                processor.db.mark_replied(message["messageGuid"], account_id)
+                logger.info("[%s] 已缓存分段，累计 %s 字",
+                            processor.account_name, assembler.pending_chars())
+                continue
+            message = dict(message, messageContent=assembled.text)
+
+            reply = ai.reply_to(message, account_id=account_id)
+
+            logger.info("[%s] AI 回复: %s", processor.account_name, reply)
+
+            if ai_send:
+                replies = reply if isinstance(reply, list) else [reply]
+                parts = []
+                for item in replies:
+                    parts.extend(split_message(item, 150))
+
+                for index, part in enumerate(parts, start=1):
+                    logger.info("[%s] 发送第 %s/%s 条，共 %s 字",
+                                processor.account_name,
+                                index, len(parts), len(part))
+
+                    processor.api.send_message(part)
+
+                    if index < len(parts):
+                        time.sleep(1)
+
+                processor.db.mark_processed(message["messageGuid"], account_id)
+                processor.db.mark_replied(message["messageGuid"], account_id)
+
+                logger.info("[%s] AI 回复已发送", processor.account_name)
+            else:
+                logger.info("[%s] AI 发送开关已关闭，本次不会实际发送",
+                            processor.account_name)
+
+        except Exception as exc:
+            logger.exception("[%s] 处理消息失败: %s", processor.account_name, exc)
+
+
 def main():
-    processor = MessageProcessor()
-    runtime_switches.setup(processor.db)
-    ai = AIService()
-    assembler = MessageAssembler()
-    ai.bridge.set_forwarder(processor.api.send_message)
+    db = Database()
+    pollers = build_pollers(db)
+    if not pollers:
+        # 理论上 AccountStore 会用 .env 建默认账号，这里兜底。
+        pollers = [
+            {
+                "processor": MessageProcessor(db=db),
+                "assembler": MessageAssembler(),
+            }
+        ]
+    primary = next(
+        (
+            poller
+            for poller in pollers
+            if poller["processor"].account_id == DEFAULT_ACCOUNT_ID
+        ),
+        pollers[0],
+    )
+    primary_processor = primary["processor"]
+
+    runtime_switches.setup(db)
+    ai = AIService(db=db)
+    ai.bridge.set_forwarder(primary_processor.api.send_message)
     ai.bridge.restore_active()
     WeChatWebhook(
-        processor.api.send_message,
+        primary_processor.api.send_message,
         logger,
         config.WECHAT_WEBHOOK_HOST,
         config.WECHAT_WEBHOOK_PORT,
         config.WECHAT_WEBHOOK_SECRET,
         config.WECHAT_WEBHOOK_KEYWORD,
     ).start()
-    web_admin.start(ai, processor.db, logger)
+    web_admin.start(ai, db, logger)
 
     logger.info("AI Chat Bot 已启动")
+    logger.info(
+        "轮询班牌账号：%s",
+        "、".join(poller["processor"].account_name for poller in pollers),
+    )
     logger.info("轮询间隔: %s 秒", config.POLL_INTERVAL)
     logger.info("AI 发送开关: %s", runtime_switches.is_on("ai_send"))
 
@@ -101,7 +209,7 @@ def main():
             ai_send = runtime_switches.is_on("ai_send")
 
             if ai_send and runtime_switches.is_on("daily_weather"):
-                send_daily_weather(processor, ai)
+                send_daily_weather(primary_processor, ai)
 
             if ai_send and runtime_switches.is_on("scheduled_tasks"):
                 for task in ai.pet.due_tasks():
@@ -115,60 +223,16 @@ def main():
                     else:
                         content = f"提醒：{task['remind_at']}，{task['content']}"
                     for part in split_message(content, 150):
-                        processor.api.send_message(part)
-            messages = processor.poll()
+                        primary_processor.api.send_message(part)
 
-            for message in messages:
-                logger.info("收到新消息 时间=%s 内容=%s ID=%s",
-                            message["insertTime"],
-                            message["messageContent"],
-                            message["messageGuid"])
-
+            for poller in pollers:
                 try:
-                    assembled = assembler.feed(message.get("messageContent", ""))
-                    if assembled.notice and ai_send:
-                        for part in split_message(assembled.notice, 150):
-                            processor.api.send_message(part)
-                    if assembled.text is None:
-                        # 这一段只是续行，等后续分段，先标记免得重复轮询。
-                        processor.db.mark_processed(message["messageGuid"])
-                        processor.db.mark_replied(message["messageGuid"])
-                        logger.info("已缓存分段，累计 %s 字", assembler.pending_chars())
-                        continue
-                    message = dict(message, messageContent=assembled.text)
-
-                    reply = ai.reply_to(message)
-
-                    logger.info("AI 回复: %s", reply)
-
-                    if ai_send:
-                        replies = reply if isinstance(reply, list) else [reply]
-                        parts = []
-                        for item in replies:
-                            parts.extend(split_message(item, 150))
-
-                        for index, part in enumerate(parts, start=1):
-                            logger.info("发送第 %s/%s 条，共 %s 字",
-                                        index, len(parts), len(part))
-
-                            processor.api.send_message(part)
-
-                            if index < len(parts):
-                                time.sleep(1)
-
-                        processor.db.mark_processed(
-                            message["messageGuid"]
-                        )
-                        processor.db.mark_replied(
-                            message["messageGuid"]
-                        )
-
-                        logger.info("AI 回复已发送")
-                    else:
-                        logger.info("AI 发送开关已关闭，本次不会实际发送")
-
+                    poll_account(poller, ai, ai_send)
                 except Exception as exc:
-                    logger.exception("处理消息失败: %s", exc)
+                    logger.exception(
+                        "[%s] 轮询发生错误: %s；稍后继续尝试",
+                        poller["processor"].account_name, exc,
+                    )
 
             time.sleep(get_poll_interval())
 

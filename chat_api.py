@@ -11,7 +11,18 @@ logger = get_logger("chat_api")
 
 
 class ChatAPI:
-    """聊天平台 API 客户端。"""
+    """聊天平台 API 客户端。
+
+    每个班牌账号一个实例：账号参数（authorization / cookie / guardianId 等）
+    来自 `chat_accounts` 表；不传 `account` 时用 `.env` 里的老配置，兼容
+    终端测试脚本。
+
+    Cookie 自动更新：登录接口 `V4LoginByDingUserId` 只需要请求头里的
+    authorization（不变）+ 固定的 dingUserId / corpId，就能换回新的
+    authorization 和 Set-Cookie（acw_tc）。所以接口返回 103、401/403 或
+    非 JSON 登录页时，自动调它刷新 Cookie 后重试；另外定时主动刷新一次，
+    刷新结果通过回调写回数据库，重启后仍然有效。
+    """
 
     HISTORY_PATH = (
         "/main/api/v1/guardian/"
@@ -24,10 +35,24 @@ class ChatAPI:
     )
     HOME_URL = "https://shujuxiaoyuan.com/parent/"
     LOGIN_BY_DING_PATH = "/main/ding/V4LoginByDingUserId"
+    COOKIE_NAME = "acw_tc"
 
-    def __init__(self):
-        self.session = requests.Session()
+    def __init__(self, account: dict | None = None, on_credentials_change=None):
+        account = dict(account or {})
+        self.account_id = account.get("id") or "default"
+        self.account_name = account.get("name") or self.account_id
+        self.base_url = config.CHAT_BASE_URL
+        self.unit_guid = account.get("unit_guid", config.UNIT_GUID)
+        self.guardian_id = account.get("guardian_id", config.GUARDIAN_ID)
+        self.student_id = account.get("student_id", config.STUDENT_ID)
+        self.student_guid = account.get("student_guid", config.STUDENT_GUID)
+        self.login_guid = account.get("login_guid", config.LOGIN_GUID)
+        self.ding_corp_id = account.get("ding_corp_id", config.DING_CORP_ID)
+        self.on_credentials_change = on_credentials_change
         self.last_auto_refresh = False
+        self.last_cookie_refresh = 0.0
+
+        self.session = requests.Session()
 
         # User-Agent 尽量模拟你抓包时使用的客户端环境。
         self.session.headers.update({
@@ -37,17 +62,146 @@ class ChatAPI:
             "X-Requested-With": "com.alibaba.android.rimet",
         })
 
-        self.session.headers["authorization"] = (
-            config.CHAT_AUTHORIZATION
+        authorization = account.get("authorization", config.CHAT_AUTHORIZATION)
+        if authorization:
+            self.session.headers["authorization"] = authorization
+
+        self._apply_cookie(account.get("cookie", config.CHAT_COOKIE))
+
+        # 记录已持久化的凭据，Cookie 有变化时才回写数据库。
+        self._last_cookie = self.current_cookie()
+        self._last_authorization = self.session.headers.get("authorization", "")
+
+    # ---------- Cookie / 凭据 ----------
+
+    def _apply_cookie(self, raw: str):
+        """把 .env 或数据库里的 Cookie 灌进 Session。
+
+        历史配置有两种写法：完整的 `acw_tc=xxx`，或者只写了 acw_tc 的值
+        （`.env` 里的 CHAT_COOKIE 就是裸值），两种都要认得。
+        """
+        raw = (raw or "").strip()
+        if not raw:
+            return
+        if "=" in raw:
+            parsed = SimpleCookie()
+            parsed.load(raw)
+            for name, morsel in parsed.items():
+                self.session.cookies.set(name, morsel.value)
+        else:
+            self.session.cookies.set(self.COOKIE_NAME, raw)
+
+    def current_cookie(self) -> str:
+        return "; ".join(
+            f"{cookie.name}={cookie.value}" for cookie in self.session.cookies
         )
 
-        if config.CHAT_COOKIE:
-            # 不把 Cookie 固定写入请求头。登录主页会下发新的 acw_tc，
-            # 交给 Session 的 CookieJar 管理后，后续请求才能自动使用新值。
-            parsed_cookie = SimpleCookie()
-            parsed_cookie.load(config.CHAT_COOKIE)
-            for name, morsel in parsed_cookie.items():
-                self.session.cookies.set(name, morsel.value)
+    def _sync_credentials(self):
+        """Session 里的 Cookie / authorization 变化后回调保存。"""
+        cookie = self.current_cookie()
+        authorization = self.session.headers.get("authorization", "")
+        if cookie == self._last_cookie and authorization == self._last_authorization:
+            return
+        cookie_changed = cookie != self._last_cookie
+        self._last_cookie = cookie
+        self._last_authorization = authorization
+        if not self.on_credentials_change:
+            return
+        try:
+            self.on_credentials_change(
+                cookie=cookie if cookie_changed else "",
+                authorization=authorization,
+            )
+        except Exception as exc:  # 持久化失败不能影响正常聊天
+            logger.exception("[%s] 保存账号凭据失败：%s", self.account_name, exc)
+
+    # ---------- 登录状态刷新 ----------
+
+    def refresh_login(self) -> bool:
+        """用现有 authorization 调登录接口，换回新的 Cookie(acw_tc)。
+
+        登录接口：POST /main/ding/V4LoginByDingUserId
+        请求体只需要固定的 dingUserId + corpId，请求头带 authorization。
+        响应头 Set-Cookie 会下发新的 acw_tc，请求结果里的 token 则可能
+        是续期后的 authorization，一并更新并持久化。
+        """
+        self.last_cookie_refresh = time.time()
+        ok = False
+        if self.ding_corp_id and self.guardian_id:
+            try:
+                response = self.session.post(
+                    self.base_url + self.LOGIN_BY_DING_PATH,
+                    params={"unitGuid": self.unit_guid},
+                    json={
+                        "messageContent": {
+                            "dingUserId": self.guardian_id,
+                            "corpId": self.ding_corp_id,
+                        }
+                    },
+                    headers={"Referer": self.HOME_URL},
+                    timeout=15,
+                )
+                response.raise_for_status()
+                result = response.json()
+                if result.get("messageCode") == 200:
+                    token = (result.get("messageContent") or {}).get("token")
+                    if token:
+                        self.session.headers["authorization"] = token
+                    ok = True
+                    logger.info(
+                        "[%s] 登录接口刷新成功，Cookie=%s",
+                        self.account_name,
+                        ",".join(sorted(c.name for c in self.session.cookies)),
+                    )
+                else:
+                    logger.warning(
+                        "[%s] 登录接口刷新返回 messageCode=%s",
+                        self.account_name,
+                        result.get("messageCode"),
+                    )
+            except Exception as exc:
+                logger.warning("[%s] 登录接口刷新失败：%s", self.account_name, exc)
+        else:
+            logger.warning(
+                "[%s] 缺少 dingUserId/corpId，无法调登录接口刷新 Cookie",
+                self.account_name,
+            )
+
+        if not ok:
+            # 兜底：打开一次主页，服务器同样会 Set-Cookie 下发新的 acw_tc。
+            try:
+                response = self.session.get(
+                    self.HOME_URL,
+                    headers={"Referer": self.HOME_URL},
+                    timeout=15,
+                    allow_redirects=True,
+                )
+                response.raise_for_status()
+                ok = True
+                logger.info(
+                    "[%s] 主页刷新完成，HTTP=%s，Cookie=%s",
+                    self.account_name,
+                    response.status_code,
+                    ",".join(sorted(c.name for c in self.session.cookies)),
+                )
+            except Exception as exc:
+                logger.warning("[%s] 主页刷新也失败了：%s", self.account_name, exc)
+
+        self._sync_credentials()
+        return ok
+
+    def refresh_homepage(self) -> bool:
+        """老方法名，保留兼容；实际走登录接口刷新。"""
+        return self.refresh_login()
+
+    def refresh_cookie_if_needed(self, force: bool = False) -> bool:
+        """定时主动刷新 Cookie，避免长时间没请求时 acw_tc 过期。"""
+        interval = float(getattr(config, "COOKIE_REFRESH_INTERVAL", 1500))
+        if not force and time.time() - self.last_cookie_refresh < interval:
+            return False
+        return self.refresh_login()
+
+    # ---------- 业务接口 ----------
 
     def get_history(
         self,
@@ -57,21 +211,18 @@ class ChatAPI:
         """获取聊天历史记录。"""
 
         self.last_auto_refresh = False
-        url = (
-            config.CHAT_BASE_URL
-            + self.HISTORY_PATH
-        )
+        url = self.base_url + self.HISTORY_PATH
 
         payload = {
             "messageContent": {
                 "pageNum": page_num,
                 "pageSize": page_size,
                 "searchInfo": {
-                    "guardianId": config.GUARDIAN_ID,
-                    "studentId": config.STUDENT_ID,
-                    "studentGuid": config.STUDENT_GUID,
-                    "unitGuid": config.UNIT_GUID,
-                    "loginGuid": config.LOGIN_GUID,
+                    "guardianId": self.guardian_id,
+                    "studentId": self.student_id,
+                    "studentGuid": self.student_guid,
+                    "unitGuid": self.unit_guid,
+                    "loginGuid": self.login_guid,
                     "leavingMessageType": 0,
                 },
             }
@@ -95,53 +246,6 @@ class ChatAPI:
     def _history_request(self, url: str, payload: dict) -> dict:
         return self._request_with_retry(url, payload, "历史")
 
-    def refresh_homepage(self) -> bool:
-        """模拟打开智校生活主页，刷新主页状态和服务器下发的 Cookie。"""
-        try:
-            response = self.session.get(
-                self.HOME_URL,
-                headers={"Referer": self.HOME_URL},
-                timeout=15,
-                allow_redirects=True,
-            )
-            response.raise_for_status()
-            if config.DING_CORP_ID:
-                login_response = self.session.post(
-                    config.CHAT_BASE_URL + self.LOGIN_BY_DING_PATH,
-                    params={"unitGuid": config.UNIT_GUID},
-                    json={
-                        "messageContent": {
-                            "dingUserId": config.GUARDIAN_ID,
-                            "corpId": config.DING_CORP_ID,
-                        }
-                    },
-                    timeout=15,
-                )
-                login_response.raise_for_status()
-                login_result = login_response.json()
-                if login_result.get("messageCode") != 200:
-                    logger.warning(
-                        "用户登录状态刷新返回：%s",
-                        login_result.get("messageCode"),
-                    )
-                else:
-                    token = (
-                        login_result.get("messageContent", {})
-                        .get("token")
-                    )
-                    if token:
-                        self.session.headers["authorization"] = token
-                    logger.info("钉钉用户登录状态刷新完成")
-            logger.info(
-                "主页刷新完成，HTTP=%s，当前 Cookie=%s",
-                response.status_code,
-                ",".join(sorted(cookie.name for cookie in self.session.cookies)),
-            )
-            return True
-        except Exception as exc:
-            logger.exception("主页刷新失败：%s", exc)
-            return False
-
     def send_message(
         self,
         content: str,
@@ -150,18 +254,15 @@ class ChatAPI:
 
         content = safe_text(content)
 
-        url = (
-            config.CHAT_BASE_URL
-            + self.SEND_MESSAGE_PATH
-        )
+        url = self.base_url + self.SEND_MESSAGE_PATH
 
         payload = {
             "messageContent": {
-                "guardianId": config.GUARDIAN_ID,
-                "studentId": config.STUDENT_ID,
-                "studentGuid": config.STUDENT_GUID,
-                "unitGuid": config.UNIT_GUID,
-                "loginGuid": config.LOGIN_GUID,
+                "guardianId": self.guardian_id,
+                "studentId": self.student_id,
+                "studentGuid": self.student_guid,
+                "unitGuid": self.unit_guid,
+                "loginGuid": self.login_guid,
                 "leavingMessageType": 0,
                 "messageContent": content,
             }
@@ -172,8 +273,16 @@ class ChatAPI:
     def _send_request(self, url: str, payload: dict) -> dict:
         return self._request_with_retry(url, payload, "发送")
 
+    @staticmethod
+    def _needs_cookie_refresh(exc: Exception) -> bool:
+        if isinstance(exc, requests.HTTPError):
+            status = getattr(exc.response, "status_code", 0)
+            return status in {401, 403}
+        # 返回的不是 JSON（例如 Cookie 过期被跳到登录页 HTML）也刷新重试
+        return isinstance(exc, ValueError)
+
     def _request_with_retry(self, url: str, payload: dict, name: str) -> dict:
-        """对网络错误和 5xx 进行有限重试；103 只触发一次登录刷新。"""
+        """对网络错误和 5xx 进行有限重试；登录失效时刷新 Cookie 后重试。"""
         attempts = max(1, config.REQUEST_RETRIES)
         refreshed = False
 
@@ -181,7 +290,7 @@ class ChatAPI:
             try:
                 response = self.session.post(
                     url,
-                    params={"unitGuid": config.UNIT_GUID},
+                    params={"unitGuid": self.unit_guid},
                     json=payload,
                     timeout=15,
                 )
@@ -192,21 +301,36 @@ class ChatAPI:
                     refreshed = True
                     self.last_auto_refresh = True
                     logger.warning(
-                        "%s接口返回 103，刷新智校生活主页后重试",
+                        "[%s] %s接口返回 103，调登录接口刷新 Cookie 后重试",
+                        self.account_name,
                         name,
                     )
-                    self.refresh_homepage()
+                    self.refresh_login()
                     continue
 
                 if result.get("messageCode") == 103:
                     raise RuntimeError(f"{name}接口连续返回 103")
+                # 正常响应也会下发新的 acw_tc，及时写回数据库。
+                self._sync_credentials()
                 return result
             except (requests.RequestException, ValueError) as exc:
+                if self._needs_cookie_refresh(exc) and not refreshed:
+                    refreshed = True
+                    self.last_auto_refresh = True
+                    logger.warning(
+                        "[%s] %s接口登录状态失效（%s），调登录接口刷新 Cookie 后重试",
+                        self.account_name,
+                        name,
+                        exc,
+                    )
+                    self.refresh_login()
+                    continue
                 if attempt >= attempts:
                     raise
                 delay = config.REQUEST_RETRY_BACKOFF * (2 ** (attempt - 1))
                 logger.warning(
-                    "%s请求失败（第 %s/%s 次）：%s；%.1f 秒后重试",
+                    "[%s] %s请求失败（第 %s/%s 次）：%s；%.1f 秒后重试",
+                    self.account_name,
                     name, attempt, attempts, exc, delay,
                 )
                 time.sleep(delay)

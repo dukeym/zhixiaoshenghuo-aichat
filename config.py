@@ -94,6 +94,8 @@ REQUEST_RETRIES = int(os.getenv("REQUEST_RETRIES", "3"))
 REQUEST_RETRY_BACKOFF = float(os.getenv("REQUEST_RETRY_BACKOFF", "1"))
 
 FAST_POLL_INTERVAL = float(os.getenv("FAST_POLL_INTERVAL", "3"))
+# Cookie(acw_tc) 定期主动刷新间隔（秒），默认 25 分钟（服务端 Max-Age=1800）
+COOKIE_REFRESH_INTERVAL = float(os.getenv("COOKIE_REFRESH_INTERVAL", "1500"))
 FAST_POLL_WINDOWS = os.getenv(
     "FAST_POLL_WINDOWS",
     "06:20-06:30,07:30-07:40,08:20-08:30,09:10-09:20,"

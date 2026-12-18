@@ -18,6 +18,7 @@ from threading import Lock, Thread
 
 from flask import Flask, jsonify, request, send_file, session
 
+import chat_accounts
 import config
 import runtime_switches
 import web_auth
@@ -122,20 +123,24 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
     def is_admin() -> bool:
         return current_role() == web_auth.ROLE_ADMIN
 
-    def account_list() -> list[dict]:
-        """当前登录身份能看到的班牌账号。
+    # 班牌账号存在 chat_accounts 表：管理员能看全部，访客只能看自己名下的。
+    account_store = chat_accounts.AccountStore(
+        getattr(db, "db_path", chat_accounts.DEFAULT_DB)
+    )
 
-        访客还没绑自己的班牌，先返回空；等把他的号加上来，这里按登录账号
-        过滤 `web_accounts` 表即可，前端不用改。
-        """
+    def account_list() -> list[dict]:
+        """当前登录身份能看到的班牌账号（按 owner 归属过滤）。"""
+        items = account_store.list_accounts()
         if not is_admin():
-            return []
+            username = session.get("user") or ""
+            items = [item for item in items if item.get("owner") == username]
         return [
             {
-                "id": DEFAULT_ACCOUNT,
-                "name": config.WEB_ACCOUNT_NAME or admin_user,
-                "role": "家长账号",
+                "id": item["id"],
+                "name": item["name"] or item["id"],
+                "role": item.get("role") or "班牌账号",
             }
+            for item in items
         ]
 
     def current_account() -> dict:
@@ -330,9 +335,14 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
             "xiaomimimo": config.MIMO_MODEL,
             "kimi": config.KIMI_MODEL,
         }
-        recent = db.get_recent_messages(limit=1)
-        now = datetime.now()
         account = current_account()
+        account_id = account["id"] or None
+        recent = (
+            db.get_recent_messages(limit=1, account_id=account_id)
+            if account_id
+            else []
+        )
+        now = datetime.now()
 
         return {
             "ok": True,
@@ -373,8 +383,14 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
                 "fast_interval": config.FAST_POLL_INTERVAL,
             },
             "stats": {
-                "messages": db.get_message_count(),
-                "today": db.count_messages_on(now.strftime("%Y-%m-%d")),
+                "messages": (
+                    db.get_message_count(account_id) if account_id else 0
+                ),
+                "today": (
+                    db.count_messages_on(now.strftime("%Y-%m-%d"), account_id)
+                    if account_id
+                    else 0
+                ),
                 "last_message_at": recent[0]["insert_time"] if recent else "",
             },
             "keys": {
@@ -451,7 +467,12 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
             limit = min(max(int(request.args.get("limit", "20")), 1), 100)
         except ValueError:
             limit = 20
-        rows = db.get_recent_messages(limit=limit)
+        account_id = current_account()["id"]
+        rows = (
+            db.get_recent_messages(limit=limit, account_id=account_id)
+            if account_id
+            else []
+        )
         return jsonify(
             {
                 "ok": True,

@@ -196,13 +196,14 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 - 改密码走 `POST /api/password`（原密码 + 新密码，至少 6 位，不能和原密码相同），前端在「账号」页有表单；改完 `must_change` 归零。
 - 前端靠 `body.guest` 一个 class 收权：隐藏 5 个导航项和 `.admin-only` 区块，概览换成 4 张卡。
 
-班牌账号部分仍由 `account_list()` 决定，现在只给 admin 返回一个（`WEB_ACCOUNT_NAME`，默认 `杜酉莫家长`），访客返回空列表、页面显示「未绑定班牌」：
+班牌账号存在 `chat_bot.db` 的 `chat_accounts` 表（`id / name / role / owner / enabled / authorization / cookie / unit_guid / guardian_id / student_id / student_guid / login_guid / ding_corp_id / cookie_refreshed_at`）：
 
-```python
-[{"id": "default", "name": config.WEB_ACCOUNT_NAME, "role": "家长账号"}]
-```
+- 首次启动用 `.env` 里原来的单账号配置建 `id='default'` 的默认账号（`name=WEB_ACCOUNT_NAME`，`owner=WEB_ADMIN_USER`），老部署行为不变。
+- `owner` 对应登录账号：管理员能看到全部班牌账号，访客只能看到 `owner` 是自己的（现在 `jbx` 名下没有，所以看到空列表）。
+- `bot.py` 启动时按 `chat_accounts` 里所有 `enabled=1` 的账号各建一个 `MessageProcessor + MessageAssembler`，每轮依次轮询并分别回复；`messages.account_id` 和 `conversation_memory.memory_key` 按账号隔离上下文。每日天气、定时任务、ntfy 转发和微信 Webhook 仍走 `default` 主账号。
+- 控制台「消息记录」和概览统计按当前选中的班牌账号过滤（`/api/accounts/select` 切换）。
 
-以后要给访客绑他自己的班牌，就把 `account_list()` 改成读一张 `web_accounts` 表（`id / name / role / owner`，`owner` 对应登录账号），按 `session["user"]` 过滤，前端不用动；再给 `messages` 加 `account_id` 做数据分区即可。
+Cookie 自动刷新（`chat_api.py`）：抓包里的登录接口 `POST /main/ding/V4LoginByDingUserId` 只需要 `authorization` 请求头（不变）+ 固定的 `dingUserId`（`guardian_id`）和 `corpId`（`ding_corp_id`），响应头 Set-Cookie 会下发新的 `acw_tc`（`Max-Age=1800`），响应体 token 可能是续期的 authorization。接口返回 103、HTTP 401/403 或非 JSON（登录页 HTML）时自动调它刷新后重试；另外每 `COOKIE_REFRESH_INTERVAL` 秒（默认 1500，25 分钟）主动刷新一次。刷新结果通过回调写回 `chat_accounts.cookie / authorization`，重启后继续有效；`CHAT_COOKIE` 既支持完整的 `acw_tc=xxx`，也兼容只写裸值。
 
 数据流：
 
