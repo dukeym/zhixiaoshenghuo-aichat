@@ -3,6 +3,9 @@
 默认只监听 127.0.0.1，靠 Cloudflare Tunnel 或反向代理对外提供服务。
 对外监听时必须设置 WEB_ADMIN_PASSWORD，用 WEB_ADMIN_USER 登录，
 登录态保存在签名 Cookie（Flask session）里，退出即失效。
+
+登录账号存在 `web_users` 表（见 web_auth.py）：管理员能看全部功能和班牌账号，
+访客只能看服务状态和自己的账号页，绑上他自己的班牌后再单独开权限。
 """
 
 import logging
@@ -17,6 +20,7 @@ from flask import Flask, jsonify, request, send_file, session
 
 import config
 import runtime_switches
+import web_auth
 from database import Database
 
 
@@ -65,6 +69,16 @@ LOGIN_FAIL_LIMIT = 5
 LOGIN_FAIL_WINDOW = 300
 PUBLIC_PATHS = {"/", "/api/login", "/api/session"}
 DEFAULT_ACCOUNT = "default"
+# 访客不能碰的接口：开关、模型、消息、日志、跳机器班牌账号
+GUEST_BLOCKED_PATHS = {
+    "/api/switch",
+    "/api/model",
+    "/api/search-provider",
+    "/api/messages",
+    "/api/log",
+    "/api/accounts/select",
+}
+UNBOUND_ACCOUNT = {"id": "", "name": "未绑定班牌", "role": "访客账号"}
 
 
 def create_app(service=None, database=None, username=None, password=None) -> Flask:
@@ -76,12 +90,34 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
     admin_user = (config.WEB_ADMIN_USER if username is None else username) or "admin"
     admin_password = (config.WEB_ADMIN_PASSWORD if password is None else password) or ""
 
-    def account_list() -> list[dict]:
-        """控制台账号列表。
+    # 登录账号（多用户）：首次启动按配置建号，之后密码以库里的哈希为准
+    users = web_auth.UserStore(getattr(db, "db_path", web_auth.DEFAULT_DB))
+    if admin_password:
+        users.ensure(admin_user, admin_password, role=web_auth.ROLE_ADMIN, display_name="管理员")
+    guest_user = (config.WEB_GUEST_USER or "").strip()
+    if config.WEB_GUEST_PASSWORD:
+        users.ensure(
+            guest_user,
+            config.WEB_GUEST_PASSWORD,
+            role=web_auth.ROLE_GUEST,
+            display_name=config.WEB_GUEST_NAME or guest_user,
+            must_change=1,
+        )
 
-        现在只有配置里的主账号；以后做多账号时，把这里换成读
-        `web_accounts` 表（id / name / role / password_hash），前端不用改。
+    def current_role() -> str:
+        return session.get("role") or ""
+
+    def is_admin() -> bool:
+        return current_role() == web_auth.ROLE_ADMIN
+
+    def account_list() -> list[dict]:
+        """当前登录身份能看到的班牌账号。
+
+        访客还没绑自己的班牌，先返回空；等把他的号加上来，这里按登录账号
+        过滤 `web_accounts` 表即可，前端不用改。
         """
+        if not is_admin():
+            return []
         return [
             {
                 "id": DEFAULT_ACCOUNT,
@@ -91,11 +127,14 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
         ]
 
     def current_account() -> dict:
+        items = account_list()
+        if not items:
+            return dict(UNBOUND_ACCOUNT)
         wanted = session.get("account") or DEFAULT_ACCOUNT
-        for item in account_list():
+        for item in items:
             if item["id"] == wanted:
                 return item
-        return account_list()[0]
+        return items[0]
 
     app.secret_key = config.WEB_ADMIN_SECRET or secrets.token_hex(32)
     app.config.update(
@@ -141,19 +180,26 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
             return None
         if request.path in PUBLIC_PATHS:
             return None
-        if session.get("user") == admin_user:
+        record = users.get(session.get("user") or "")
+        if record:
+            if record["role"] != web_auth.ROLE_ADMIN and request.path in GUEST_BLOCKED_PATHS:
+                return jsonify({"ok": False, "error": "当前账号没有这项权限"}), 403
             return None
         return jsonify({"ok": False, "error": "未登录", "login": True}), 401
 
     @app.get("/api/session")
     def session_info():
-        authed = session.get("user") == admin_user
+        record = users.get(session.get("user") or "")
+        authed = bool(record)
         return jsonify(
             {
                 "ok": True,
                 "login_required": bool(admin_password),
                 "authenticated": authed or not admin_password,
                 "user": session.get("user", ""),
+                "role": (record or {}).get("role", ""),
+                "display_name": (record or {}).get("display_name", ""),
+                "must_change_password": bool((record or {}).get("must_change")),
                 "login_at": session.get("login_at", ""),
             }
         )
@@ -171,19 +217,61 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
         payload = request.get_json(silent=True) or {}
         username = str(payload.get("username", "")).strip()
         password = str(payload.get("password", ""))
-        if not (
-            secrets.compare_digest(username, admin_user)
+        record = users.get(username) if username else None
+        matched: dict | None = None
+        if record:
+            # 账号已经落库，密码只认库里的哈希（改过密码后 .env 的旧密码不再生效）
+            if web_auth.verify_password(password, record["password_hash"]):
+                matched = record
+        elif (
+            username
+            and secrets.compare_digest(username, admin_user)
             and secrets.compare_digest(password, admin_password)
         ):
+            # 兼容老部署：账号记录还没建时，仍认 .env 里的管理员密码
+            matched = {"role": web_auth.ROLE_ADMIN, "must_change": 0}
+        if not matched:
             left = record_failure(key)
             hint = f"，还可尝试 {left} 次" if left else "，已锁定 5 分钟"
             return jsonify({"ok": False, "error": "用户名或密码不正确" + hint}), 401
         session.clear()
         session.permanent = True
-        session["user"] = admin_user
+        session["user"] = username
+        session["role"] = matched.get("role", web_auth.ROLE_ADMIN)
         session["account"] = DEFAULT_ACCOUNT
         session["login_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        return jsonify({"ok": True, "user": admin_user})
+        return jsonify(
+            {
+                "ok": True,
+                "user": username,
+                "role": session["role"],
+                "display_name": matched.get("display_name") or username,
+                "login_at": session["login_at"],
+                "must_change_password": bool(matched.get("must_change")),
+            }
+        )
+
+    @app.post("/api/password")
+    def change_password():
+        """登录账号自己改密码（旧的必须对，新的至少 6 位）。"""
+        current_user = session.get("user") or ""
+        record = users.get(current_user)
+        if not record:
+            return jsonify({"ok": False, "error": "未登录"}), 401
+        payload = request.get_json(silent=True) or {}
+        old_password = str(payload.get("old_password", ""))
+        new_password = str(payload.get("new_password", ""))
+        if not web_auth.verify_password(old_password, record["password_hash"]):
+            return jsonify({"ok": False, "error": "原密码不正确"}), 400
+        if len(new_password) < web_auth.MIN_PASSWORD_LENGTH:
+            return jsonify(
+                {"ok": False, "error": f"新密码至少 {web_auth.MIN_PASSWORD_LENGTH} 位"}
+            ), 400
+        if new_password == old_password:
+            return jsonify({"ok": False, "error": "新密码不能和原密码相同"}), 400
+        if not users.set_password(current_user, new_password):
+            return jsonify({"ok": False, "error": "密码更新失败"}), 500
+        return jsonify({"ok": True, "message": "密码已更新，下次登录用新密码"})
 
     @app.get("/api/accounts")
     def accounts():
@@ -203,7 +291,10 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
     def select_account():
         payload = request.get_json(silent=True) or {}
         target = str(payload.get("id", "")).strip()
-        if target not in {item["id"] for item in account_list()}:
+        items = account_list()
+        if not items:
+            return jsonify({"ok": False, "error": "当前身份还没有绑定班牌账号"}), 403
+        if target not in {item["id"] for item in items}:
             return jsonify({"ok": False, "error": "未知账号"}), 400
         session["account"] = target
         return jsonify({"ok": True, "id": target})
@@ -233,6 +324,8 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
             "server_time": now.strftime("%Y-%m-%d %H:%M:%S"),
             "pid": os.getpid(),
             "live": service is not None,
+            "role": current_role() or web_auth.ROLE_ADMIN,
+            "restricted": not is_admin(),
             "account": account,
             "chat": {
                 "provider": provider,
@@ -283,7 +376,19 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
 
     @app.get("/api/status")
     def status():
-        return jsonify(build_status())
+        data = build_status()
+        if not is_admin():
+            # 访客还没绑班牌：只给运行状态，抹掉别的账号的开关、模型、消息量
+            data.update(
+                {
+                    "switches": [],
+                    "chat": {"provider": "", "label": "—", "model": "", "options": []},
+                    "search": {"provider": "", "options": []},
+                    "stats": {"messages": 0, "today": 0, "last_message_at": ""},
+                    "keys": {},
+                }
+            )
+        return jsonify(data)
 
     @app.post("/api/switch")
     def switch():

@@ -151,6 +151,11 @@ WEB_ADMIN_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "")
 WEB_ADMIN_SECRET = os.getenv("WEB_ADMIN_SECRET", "")
 # 控制台当前绑定的班牌账号显示名（一个家长一块班牌，控件里靠它区分）
 WEB_ACCOUNT_NAME = os.getenv("WEB_ACCOUNT_NAME", "杜酉莫家长")
+# 访客登录账号：只有登录权限，看不到别的班牌账号，绑号后再单独开权限。
+# 这两个值只在首次建号时生效，之后用户可以在「账号」页自己改密码。
+WEB_GUEST_USER = os.getenv("WEB_GUEST_USER", "jbx")
+WEB_GUEST_PASSWORD = os.getenv("WEB_GUEST_PASSWORD", "123456")
+WEB_GUEST_NAME = os.getenv("WEB_GUEST_NAME", "访客")
 
 WEATHER_LOCATION = os.getenv("WEATHER_LOCATION", "邯郸")
 WEATHER_TIMEOUT = float(os.getenv("WEATHER_TIMEOUT", "8"))

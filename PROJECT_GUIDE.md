@@ -180,19 +180,29 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 - 消息/日志视图各自有下拉（15/30/50 条、80/200/500 行）和刷新按钮，只在切到该视图时轮询，省请求。
 - 窄屏（≤820px）改成 Material 风格抽屉：顶栏只留汉堡按钮 + 标题，点开后侧边栏从左侧滑出（272px，带半透明遮罩），导航、状态、账号、退出都在抽屉里；点遮罩、点导航项或窗口变宽都会自动收起。
 
-### 8.2 多账号扩展点
+### 8.2 登录账号与多班牌账号扩展点
 
-前端已按多账号做好：顶部账号栏读 `/api/accounts`，选中后调 `/api/accounts/select` 写进 session。
+两件事分开：**登录账号**（谁能进后台）和**班牌账号**（这个后台绑定谁的班牌）。
 
-后端 `create_app()` 里的 `account_list()` 现在只返回一个账号，显示名取 `WEB_ACCOUNT_NAME`：
+登录账号在 `web_auth.py`，存 `web_users` 表（`username / password_hash / role / display_name / must_change / created_at`），密码是 PBKDF2-SHA256 哈希，不存明文。角色只有两种：
+
+| 角色 | 能做什么 | 现在有谁 |
+| --- | --- | --- |
+| `admin` | 全部视图、开关、模型、消息、日志、班牌账号切换 | `.env` 的 `WEB_ADMIN_USER` |
+| `guest` | 只看「概览」（服务状态、轮询、未绑定提示）+ 自己的「账号」页 | `WEB_GUEST_USER`，默认 `jbx` |
+
+- 首次启动按 `.env` 的 `WEB_ADMIN_PASSWORD` / `WEB_GUEST_PASSWORD` 建号，已存在不覆盖，所以用户自己改的密码不会被重启冲掉。
+- 访客能访问的接口被 `GUEST_BLOCKED_PATHS` 挡住（`/api/switch`、`/api/model`、`/api/search-provider`、`/api/messages`、`/api/log`、`/api/accounts/select`），`/api/status` 对访客返回 `restricted: true` 并抹掉开关、模型、消息量、API key 状态。
+- 改密码走 `POST /api/password`（原密码 + 新密码，至少 6 位，不能和原密码相同），前端在「账号」页有表单；改完 `must_change` 归零。
+- 前端靠 `body.guest` 一个 class 收权：隐藏 5 个导航项和 `.admin-only` 区块，概览换成 4 张卡。
+
+班牌账号部分仍由 `account_list()` 决定，现在只给 admin 返回一个（`WEB_ACCOUNT_NAME`，默认 `杜酉莫家长`），访客返回空列表、页面显示「未绑定班牌」：
 
 ```python
 [{"id": "default", "name": config.WEB_ACCOUNT_NAME, "role": "家长账号"}]
 ```
 
-`WEB_ACCOUNT_NAME` 默认 `杜酉莫家长`（一个家长绑定一块班牌）。改显示名不用重启数据库，改 `.env` 后重启服务即可。
-
-以后要做真多账号（一个控制台管多块班牌），只改这个函数（改成读 `web_accounts` 表：`id / name / role / password_hash / board_id`）并把登录校验从单一 `WEB_ADMIN_PASSWORD` 换成按账号查 hash，页面不用动。`/api/status` 里已经带上 `account` 字段，业务数据按账号分区时再给 `messages` 表加 `account_id` 即可。
+以后要给访客绑他自己的班牌，就把 `account_list()` 改成读一张 `web_accounts` 表（`id / name / role / owner`，`owner` 对应登录账号），按 `session["user"]` 过滤，前端不用动；再给 `messages` 加 `account_id` 做数据分区即可。
 
 数据流：
 

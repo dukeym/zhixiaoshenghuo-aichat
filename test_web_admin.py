@@ -154,6 +154,123 @@ class WebAdminTest(unittest.TestCase):
         self.assertEqual(client.get("/api/status").status_code, 200)
         self.assertFalse(client.get("/api/session").get_json()["login_required"])
 
+    # ---------- 访客账号 ----------
+
+    def guest_login(self, password=None):
+        return self.client.post(
+            "/api/login",
+            json={
+                "username": config.WEB_GUEST_USER,
+                "password": config.WEB_GUEST_PASSWORD if password is None else password,
+            },
+        )
+
+    def test_guest_seeded_and_can_login(self):
+        response = self.guest_login()
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertEqual(data["role"], "guest")
+        self.assertTrue(data["must_change_password"])
+        info = self.client.get("/api/session").get_json()
+        self.assertTrue(info["authenticated"])
+        self.assertEqual(info["role"], "guest")
+
+    def test_guest_wrong_password_rejected(self):
+        response = self.guest_login("bad-pass")
+        self.assertEqual(response.status_code, 401)
+
+    def test_guest_has_no_board_accounts(self):
+        self.guest_login()
+        data = self.client.get("/api/accounts").get_json()
+        self.assertEqual(data["accounts"], [])
+        self.assertEqual(data["current"], "")
+        response = self.client.post(
+            "/api/accounts/select", json={"id": "default"}, headers=CLIENT_HEADER
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_guest_status_is_restricted(self):
+        self.guest_login()
+        data = self.client.get("/api/status").get_json()
+        self.assertTrue(data["restricted"])
+        self.assertEqual(data["switches"], [])
+        self.assertEqual(data["keys"], {})
+        self.assertEqual(data["account"]["id"], "")
+        self.assertEqual(data["account"]["name"], "未绑定班牌")
+
+    def test_guest_cannot_touch_switches_or_logs(self):
+        self.guest_login()
+        for path, payload in (
+            ("/api/switch", {"name": "ai_send", "value": False}),
+            ("/api/model", {"provider": "deepseek"}),
+            ("/api/search-provider", {"provider": "kimi_basic"}),
+        ):
+            response = self.client.post(path, json=payload, headers=CLIENT_HEADER)
+            self.assertEqual(response.status_code, 403, path)
+        self.assertEqual(self.client.get("/api/messages").status_code, 403)
+        self.assertEqual(self.client.get("/api/log").status_code, 403)
+
+    def test_guest_can_change_own_password(self):
+        self.guest_login()
+        response = self.client.post(
+            "/api/password",
+            json={"old_password": config.WEB_GUEST_PASSWORD, "new_password": "jbx-2026"},
+            headers=CLIENT_HEADER,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.client.post("/api/logout", headers=CLIENT_HEADER)
+        self.assertEqual(self.guest_login(config.WEB_GUEST_PASSWORD).status_code, 401)
+        self.assertEqual(self.guest_login("jbx-2026").status_code, 200)
+        info = self.client.get("/api/session").get_json()
+        self.assertFalse(info["must_change_password"])
+
+    def test_password_change_checks_old_password(self):
+        self.login()
+        response = self.client.post(
+            "/api/password",
+            json={"old_password": "wrong", "new_password": "abcd1234"},
+            headers=CLIENT_HEADER,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("原密码", response.get_json()["error"])
+
+    def test_password_change_rejects_short_new_password(self):
+        self.login()
+        response = self.client.post(
+            "/api/password",
+            json={"old_password": PASSWORD, "new_password": "123"},
+            headers=CLIENT_HEADER,
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_admin_password_change_persists(self):
+        self.login()
+        response = self.client.post(
+            "/api/password",
+            json={"old_password": PASSWORD, "new_password": "admin-2026"},
+            headers=CLIENT_HEADER,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.client.post("/api/logout", headers=CLIENT_HEADER)
+        self.assertEqual(self.login().status_code, 401)
+        self.assertEqual(self.login("admin-2026").status_code, 200)
+
+    def test_password_change_needs_login(self):
+        response = self.client.post(
+            "/api/password",
+            json={"old_password": "x", "new_password": "123456"},
+            headers=CLIENT_HEADER,
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_page_has_password_form_and_guest_hooks(self):
+        body = self.client.get("/").get_data(as_text=True)
+        self.assertIn('id="pw-form"', body)
+        self.assertIn('id="pw-old"', body)
+        self.assertIn('id="pw-new"', body)
+        self.assertIn("body.guest", body)
+        self.assertIn('id="acc-board"', body)
+
 
 if __name__ == "__main__":
     unittest.main()

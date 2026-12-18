@@ -280,6 +280,30 @@
     word-break: break-all;
   }
   .empty { padding: 16px 15px; color: var(--muted); font-size: 13.5px; }
+  /* 访客身份：只有概览和自己的账号页 */
+  body.guest .nav-item[data-view="switches"],
+  body.guest .nav-item[data-view="chat"],
+  body.guest .nav-item[data-view="search"],
+  body.guest .nav-item[data-view="messages"],
+  body.guest .nav-item[data-view="log"],
+  body.guest .admin-only { display: none !important; }
+  .pw-form { display: grid; gap: 12px; padding: 16px 15px; }
+  .pw-form label { font-size: 12.5px; color: var(--muted); display: block; margin-bottom: 6px; }
+  .pw-form input {
+    width: 100%; padding: 10px 12px; border-radius: 9px;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+    font-size: 14px; font-family: inherit;
+  }
+  .pw-form input:focus { outline: none; border-color: var(--accent); }
+  .pw-form .actions { display: flex; align-items: center; gap: 12px; }
+  .pw-form button {
+    padding: 10px 18px; border-radius: 9px; border: none; cursor: pointer;
+    background: var(--accent); color: #fff; font-size: 13.5px; font-weight: 600;
+  }
+  .pw-form button:disabled { opacity: .6; cursor: default; }
+  .pw-msg { font-size: 13px; color: var(--muted); }
+  .pw-msg.ok { color: var(--ok); }
+  .pw-msg.bad { color: var(--bad); }
   .banner {
     display: none;
     margin-bottom: 14px;
@@ -489,18 +513,18 @@
       </div>
       <div class="cards" id="cards"></div>
 
-      <div class="panel" style="margin-top:16px">
+      <div class="panel admin-only" style="margin-top:16px">
         <div class="panel-head"><b>常用开关</b><a class="ghost" href="#/switches" style="text-decoration:none">全部 →</a></div>
         <div id="quick-switches"></div>
       </div>
 
-      <div class="panel" style="margin-top:16px">
+      <div class="panel admin-only" style="margin-top:16px">
         <div class="panel-head"><b>最近消息</b><a class="ghost" href="#/messages" style="text-decoration:none">全部 →</a></div>
         <div id="overview-messages"><div class="empty">加载中…</div></div>
       </div>
     </section>
 
-    <section class="view" data-view="switches">
+    <section class="view admin-only" data-view="switches">
       <div class="view-head">
         <div>
           <h2>功能开关</h2>
@@ -510,7 +534,7 @@
       <div class="panel" id="switches"></div>
     </section>
 
-    <section class="view" data-view="chat">
+    <section class="view admin-only" data-view="chat">
       <div class="view-head">
         <div>
           <h2>聊天模型</h2>
@@ -521,7 +545,7 @@
       <p class="hint" id="chat-hint"></p>
     </section>
 
-    <section class="view" data-view="search">
+    <section class="view admin-only" data-view="search">
       <div class="view-head">
         <div>
           <h2>搜索模型</h2>
@@ -532,7 +556,7 @@
       <p class="hint" id="search-hint"></p>
     </section>
 
-    <section class="view" data-view="messages">
+    <section class="view admin-only" data-view="messages">
       <div class="view-head">
         <div>
           <h2>消息记录</h2>
@@ -550,7 +574,7 @@
       <div class="panel" id="messages"><div class="empty">加载中…</div></div>
     </section>
 
-    <section class="view" data-view="log">
+    <section class="view admin-only" data-view="log">
       <div class="view-head">
         <div>
           <h2>运行日志</h2>
@@ -572,7 +596,7 @@
       <div class="view-head">
         <div>
           <h2>账号</h2>
-          <p>当前登录身份与账号切换入口</p>
+          <p>当前登录身份、绑定的班牌与密码</p>
         </div>
       </div>
       <div class="panel">
@@ -582,22 +606,36 @@
             <div class="desc" id="acc-desc">—</div>
           </div>
         </div>
-        <div class="row">
+        <div class="row admin-only">
           <div class="text">
-            <div class="title">多班牌账号（预留）</div>
-            <div class="desc">
-              一个控制台可以绑定多位家长的班牌：账号列表来自 <code>/api/accounts</code>，
-              切换后写入 session。目前只返回 <code>WEB_ACCOUNT_NAME</code> 这一个账号，
-              后续在数据库加账号表并把班牌数据按账号分区即可，页面无需改动。
-            </div>
+            <div class="title">绑定的班牌账号</div>
+            <div class="desc" id="acc-board">—</div>
           </div>
         </div>
         <div class="row">
           <div class="text">
             <div class="title">修改密码</div>
-            <div class="desc">改服务器 <code>.env</code> 里的 <code>WEB_ADMIN_PASSWORD</code>，然后 <code>service zhixiaoshenghuo-aichat restart</code>。</div>
+            <div class="desc" id="acc-pw-desc">密码存在服务器数据库里，改完立即生效，下次登录用新密码。</div>
           </div>
         </div>
+        <form class="pw-form" id="pw-form">
+          <div>
+            <label for="pw-old">原密码</label>
+            <input id="pw-old" type="password" autocomplete="current-password" required>
+          </div>
+          <div>
+            <label for="pw-new">新密码（至少 6 位）</label>
+            <input id="pw-new" type="password" autocomplete="new-password" minlength="6" required>
+          </div>
+          <div>
+            <label for="pw-new2">确认新密码</label>
+            <input id="pw-new2" type="password" autocomplete="new-password" minlength="6" required>
+          </div>
+          <div class="actions">
+            <button type="submit" id="pw-submit">保存新密码</button>
+            <span class="pw-msg" id="pw-msg"></span>
+          </div>
+        </form>
       </div>
     </section>
   </main>
@@ -621,7 +659,8 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "account"];
-const state = { status: null, accounts: [], view: "overview", loggedIn: false };
+const state = { status: null, accounts: [], view: "overview", loggedIn: false,
+                session: null, role: "", mustChange: false };
 let toastTimer = null;
 
 function esc(text) {
@@ -727,6 +766,22 @@ function startPolling() {
   setInterval(() => { if (state.view === "log") loadLog(); }, 5000);
 }
 
+function applySession(info) {
+  state.session = info || {};
+  state.role = state.session.role || "admin";
+  state.mustChange = !!state.session.must_change_password;
+  document.body.classList.toggle("guest", state.role === "guest");
+  const sub = document.querySelector('.view[data-view="overview"] .view-head p');
+  if (sub) {
+    sub.textContent = state.role === "guest"
+      ? "服务运行状态"
+      : "运行状态、模型与消息的整体情况";
+  }
+  if (state.mustChange) {
+    setTimeout(() => toast("当前是初始密码，建议到「账号」里改一下"), 900);
+  }
+}
+
 async function boot() {
   try {
     const info = await fetch("/api/session").then((r) => r.json());
@@ -734,6 +789,7 @@ async function boot() {
       showLogin();
       return;
     }
+    applySession(info);
   } catch (err) { /* 轮询里会提示 */ }
   switchView(currentHashView());
   startPolling();
@@ -756,6 +812,7 @@ $("login-form").addEventListener("submit", async (event) => {
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.ok === false) throw new Error(data.error || "登录失败");
     $("password").value = "";
+    applySession(data);
     switchView(currentHashView());
     startPolling();
   } catch (err) {
@@ -769,7 +826,48 @@ $("logout").addEventListener("click", async () => {
   try {
     await fetch("/api/logout", { method: "POST", headers: { "X-Web-Client": "1" } });
   } catch (err) { /* 忽略 */ }
+  state.session = null;
+  state.role = "";
+  state.mustChange = false;
+  document.body.classList.remove("guest");
   showLogin();
+});
+
+/* ---------- 修改密码 ---------- */
+$("pw-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const msg = $("pw-msg");
+  const oldPassword = $("pw-old").value;
+  const newPassword = $("pw-new").value;
+  const confirm = $("pw-new2").value;
+  msg.className = "pw-msg";
+  msg.textContent = "";
+  if (newPassword !== confirm) {
+    msg.className = "pw-msg bad";
+    msg.textContent = "两次输入的新密码不一致";
+    return;
+  }
+  const button = $("pw-submit");
+  button.disabled = true;
+  try {
+    const data = await api("/api/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+    });
+    $("pw-old").value = "";
+    $("pw-new").value = "";
+    $("pw-new2").value = "";
+    state.mustChange = false;
+    msg.className = "pw-msg ok";
+    msg.textContent = data.message || "密码已更新";
+    renderAccountView();
+  } catch (err) {
+    msg.className = "pw-msg bad";
+    msg.textContent = err.message === "unauthorized" ? "登录已失效" : err.message;
+  } finally {
+    button.disabled = false;
+  }
 });
 
 /* ---------- 账号栏 ---------- */
@@ -799,6 +897,9 @@ function renderAccountBar(currentId) {
   if (current) {
     $("account-name").textContent = current.name;
     $("account-role").textContent = current.role;
+  } else {
+    $("account-name").textContent = "未绑定班牌";
+    $("account-role").textContent = state.role === "guest" ? "访客账号" : "—";
   }
   $("account-items").innerHTML = state.accounts.map((item) => `
     <button class="acc" data-account="${esc(item.id)}">
@@ -807,7 +908,7 @@ function renderAccountBar(currentId) {
         <span class="sub">${esc(item.role)}</span>
       </span>
       ${item.current ? '<span class="check">✓</span>' : ""}
-    </button>`).join("") || '<div class="empty">没有账号</div>';
+    </button>`).join("") || '<div class="empty">还没有绑定班牌账号</div>';
   $("account-items").querySelectorAll("[data-account]").forEach((btn) => {
     btn.addEventListener("click", () => selectAccount(btn.dataset.account));
   });
@@ -829,11 +930,19 @@ async function selectAccount(id) {
 }
 
 function renderAccountView() {
+  const info = state.session || {};
+  const who = info.user || info.display_name || "已登录";
+  const roleText = state.role === "guest" ? "访客账号" : "管理员";
+  $("acc-title").textContent = who + "（" + roleText + "）";
+  $("acc-desc").textContent = "登录名：" + (info.user || "—")
+    + (info.login_at ? " · 上次登录 " + info.login_at : "");
   const current = state.accounts.find((a) => a.current) || state.accounts[0];
-  if (current) {
-    $("acc-title").textContent = current.name;
-    $("acc-desc").textContent = current.role + " · 当前登录身份";
-  }
+  $("acc-board").textContent = current
+    ? current.name + " · " + current.role
+    : "还没绑定班牌账号，等你的号加进来后会在这里出现。";
+  $("acc-pw-desc").textContent = state.mustChange
+    ? "当前还是初始密码，改一下更安全（至少 6 位）。"
+    : "密码存在服务器数据库里，改完立即生效，下次登录用新密码。";
 }
 
 /* ---------- 状态与各视图渲染 ---------- */
@@ -864,6 +973,20 @@ async function loadStatus() {
 }
 
 function renderOverview(data) {
+  if (data.restricted) {
+    const mini = [
+      ["服务状态", data.live ? "运行中" : "仅控制台", data.live ? "ok" : "bad"],
+      ["轮询间隔", data.poll.interval + "s / " + data.poll.fast_interval + "s"],
+      ["账号状态", data.account && data.account.id ? data.account.name : "未绑定班牌", "small"],
+      ["服务器时间", data.server_time, "small"],
+    ];
+    $("cards").innerHTML = mini.map(([k, v, cls]) => `
+      <div class="card">
+        <div class="k">${esc(k)}</div>
+        <div class="v ${cls || (String(v).length > 12 ? "small" : "")}" title="${esc(v)}">${esc(v)}</div>
+      </div>`).join("");
+    return;
+  }
   const onCount = data.switches.filter((s) => s.on).length;
   const cards = [
     ["服务状态", data.live ? "运行中" : "仅控制台", data.live ? "ok" : "bad"],
