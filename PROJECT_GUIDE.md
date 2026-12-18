@@ -147,9 +147,35 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 
 作用：
 
-- 查看：消息总数、今日消息数、轮询间隔、最后一条消息时间、最近 15 条聊天记录、`bot.log` 尾部。
+- 查看：消息总数、今日消息数、轮询间隔、最后一条消息时间、最近聊天记录、`bot.log` 尾部。
 - 开关：`ai_send`、`search`、`daily_weather`、`scheduled_tasks`，写进 `bot_settings`，下一轮循环立即生效。
 - 切换：聊天模型和搜索模型，与 `/switch` 命令写同一份设置（`active_provider`、`active_search_provider`）。
+
+### 8.1 界面结构（2026-12 改版）
+
+页面是单文件 `web_admin.html`，纯原生 JS，无构建步骤。布局分三层：
+
+```text
+顶部账号栏（sticky）：logo / 服务状态 / 账号选择器 / 退出
+├─ 左侧边栏（216px）：概览、功能开关、聊天模型、搜索模型、消息记录、运行日志、账号
+└─ 内容区：只渲染当前视图（#/overview、#/switches …），hash 路由切换
+```
+
+- 概览：8 张状态卡（服务、轮询、消息总数、今日、当前模型、开关数、最后一条、PID）+ 常用开关（`ai_send`/`search`/`pet`）+ 最近 5 条消息。
+- 消息/日志视图各自有下拉（15/30/50 条、80/200/500 行）和刷新按钮，只在切到该视图时轮询，省请求。
+- 窄屏（≤820px）侧边栏变成顶部横向滚动条，账号文字收起只留头像。
+
+### 8.2 多账号扩展点
+
+前端已按多账号做好：顶部账号栏读 `/api/accounts`，选中后调 `/api/accounts/select` 写进 session。
+
+后端 `create_app()` 里的 `account_list()` 现在只返回一个主账号：
+
+```python
+[{"id": "default", "name": admin_user, "role": "主账号"}]
+```
+
+以后要做真多账号，只改这个函数（改成读 `web_accounts` 表：`id / name / role / password_hash`）并把登录校验从单一 `WEB_ADMIN_PASSWORD` 换成按账号查 hash，页面不用动。`/api/status` 里已经带上 `account` 字段，业务数据按账号分区时再给 `messages` 表加 `account_id` 即可。
 
 数据流：
 

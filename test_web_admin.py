@@ -110,6 +110,36 @@ class WebAdminTest(unittest.TestCase):
         body = response.get_data(as_text=True)
         self.assertIn("班牌助手控制台", body)
         self.assertIn("login-form", body)
+        # 新布局：侧边栏 + 顶部账号栏 + 多视图
+        self.assertIn('class="sidebar"', body)
+        self.assertIn('id="account-toggle"', body)
+        self.assertIn('data-view="overview"', body)
+        self.assertIn('data-view="log"', body)
+
+    def test_accounts_list_has_default(self):
+        self.login()
+        data = self.client.get("/api/accounts").get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["current"], "default")
+        self.assertEqual(len(data["accounts"]), 1)
+        self.assertTrue(data["accounts"][0]["current"])
+        self.assertEqual(data["accounts"][0]["name"], USER)
+
+    def test_select_unknown_account_rejected(self):
+        self.login()
+        response = self.client.post(
+            "/api/accounts/select", json={"id": "nobody"}, headers=CLIENT_HEADER
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_select_account_persists_in_session(self):
+        self.login()
+        response = self.client.post(
+            "/api/accounts/select", json={"id": "default"}, headers=CLIENT_HEADER
+        )
+        self.assertEqual(response.status_code, 200)
+        data = self.client.get("/api/status").get_json()
+        self.assertEqual(data["account"]["id"], "default")
 
     def test_no_password_means_open_access(self):
         app = web_admin.create_app(

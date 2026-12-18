@@ -64,6 +64,7 @@ def _as_bool(value) -> bool:
 LOGIN_FAIL_LIMIT = 5
 LOGIN_FAIL_WINDOW = 300
 PUBLIC_PATHS = {"/", "/api/login", "/api/session"}
+DEFAULT_ACCOUNT = "default"
 
 
 def create_app(service=None, database=None, username=None, password=None) -> Flask:
@@ -74,6 +75,28 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
 
     admin_user = (config.WEB_ADMIN_USER if username is None else username) or "admin"
     admin_password = (config.WEB_ADMIN_PASSWORD if password is None else password) or ""
+
+    def account_list() -> list[dict]:
+        """控制台账号列表。
+
+        现在只有配置里的主账号；以后做多账号时，把这里换成读
+        `web_accounts` 表（id / name / role / password_hash），前端不用改。
+        """
+        return [
+            {
+                "id": DEFAULT_ACCOUNT,
+                "name": admin_user,
+                "role": "主账号",
+            }
+        ]
+
+    def current_account() -> dict:
+        wanted = session.get("account") or DEFAULT_ACCOUNT
+        for item in account_list():
+            if item["id"] == wanted:
+                return item
+        return account_list()[0]
+
     app.secret_key = config.WEB_ADMIN_SECRET or secrets.token_hex(32)
     app.config.update(
         SESSION_COOKIE_HTTPONLY=True,
@@ -158,8 +181,32 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
         session.clear()
         session.permanent = True
         session["user"] = admin_user
+        session["account"] = DEFAULT_ACCOUNT
         session["login_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         return jsonify({"ok": True, "user": admin_user})
+
+    @app.get("/api/accounts")
+    def accounts():
+        current = current_account()
+        return jsonify(
+            {
+                "ok": True,
+                "current": current["id"],
+                "accounts": [
+                    dict(item, current=item["id"] == current["id"])
+                    for item in account_list()
+                ],
+            }
+        )
+
+    @app.post("/api/accounts/select")
+    def select_account():
+        payload = request.get_json(silent=True) or {}
+        target = str(payload.get("id", "")).strip()
+        if target not in {item["id"] for item in account_list()}:
+            return jsonify({"ok": False, "error": "未知账号"}), 400
+        session["account"] = target
+        return jsonify({"ok": True, "id": target})
 
     @app.post("/api/logout")
     def logout():
@@ -179,12 +226,14 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
         }
         recent = db.get_recent_messages(limit=1)
         now = datetime.now()
+        account = current_account()
 
         return {
             "ok": True,
             "server_time": now.strftime("%Y-%m-%d %H:%M:%S"),
             "pid": os.getpid(),
             "live": service is not None,
+            "account": account,
             "chat": {
                 "provider": provider,
                 "label": CHAT_PROVIDERS.get(provider, provider),
