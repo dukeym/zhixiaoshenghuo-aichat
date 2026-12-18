@@ -33,6 +33,7 @@ MAX_SESSIONS = 4
 IDLE_TIMEOUT = 4 * 3600  # 4 小时无输入自动结束
 HISTORY_LIMIT = 256 * 1024  # 断线重连时最多回放最近 256KB 输出
 KEEPALIVE_SECONDS = 15
+DISCONNECT_GRACE = 90  # 浏览器断开 SSE 后保留 90 秒等自动重连，超时自动清理
 MAX_INPUT_BYTES = 64 * 1024
 MIN_COLS, MAX_COLS = 20, 400
 MIN_ROWS, MAX_ROWS = 5, 200
@@ -66,6 +67,8 @@ class TerminalSession:
         self._lock = threading.Condition()
         self._history = bytearray()
         self._total = 0
+        self._streams = 0
+        self._disconnect_since: float | None = None
 
         master, slave = pty.openpty()
         self.master: int | None = master
@@ -201,6 +204,13 @@ class TerminalSession:
         with self._lock:
             return self._total - len(self._history)
 
+    def detached_for(self, now: float | None = None) -> float:
+        """没有 SSE 连接的持续时间；仍连着或有连接时为 0。"""
+        with self._lock:
+            if self._streams > 0 or self._disconnect_since is None:
+                return 0.0
+            return max(0.0, (now or time.time()) - self._disconnect_since)
+
     def write(self, text: str) -> None:
         if self.closed or self.master is None:
             raise RuntimeError("终端会话已结束")
@@ -229,39 +239,48 @@ class TerminalSession:
 
     def iter_sse(self, offset: int = 0):
         """按字节偏移输出 SSE 事件，断线重连时从上次位置继续。"""
-        yield b"retry: 1500\n\n"
         with self._lock:
-            start = self._total - len(self._history)
-            if offset < start:
-                offset = start
-            if offset > self._total:
-                offset = self._total
-        while True:
+            self._streams += 1
+            self._disconnect_since = None
+        try:
+            yield b"retry: 1500\n\n"
             with self._lock:
-                if self._total <= offset and not self.closed:
-                    self._lock.wait(timeout=KEEPALIVE_SECONDS)
-                total = self._total
-                start = total - len(self._history)
+                start = self._total - len(self._history)
                 if offset < start:
                     offset = start
-                if total > offset:
-                    chunk = bytes(self._history[offset - start :])
-                    offset = total
-                    closed = False
-                    reason = ""
-                else:
-                    chunk = b""
-                    closed = self.closed
-                    reason = self.exit_reason
-            if chunk:
-                encoded = base64.b64encode(chunk).decode("ascii")
-                yield f"id: {offset}\ndata: {encoded}\n\n".encode("ascii")
-                continue
-            if closed:
-                payload = json.dumps({"reason": reason or "会话已结束"}, ensure_ascii=False)
-                yield f"event: closed\ndata: {payload}\n\n".encode("utf-8")
-                break
-            yield b": ping\n\n"
+                if offset > self._total:
+                    offset = self._total
+            while True:
+                with self._lock:
+                    if self._total <= offset and not self.closed:
+                        self._lock.wait(timeout=KEEPALIVE_SECONDS)
+                    total = self._total
+                    start = total - len(self._history)
+                    if offset < start:
+                        offset = start
+                    if total > offset:
+                        chunk = bytes(self._history[offset - start :])
+                        offset = total
+                        closed = False
+                        reason = ""
+                    else:
+                        chunk = b""
+                        closed = self.closed
+                        reason = self.exit_reason
+                if chunk:
+                    encoded = base64.b64encode(chunk).decode("ascii")
+                    yield f"id: {offset}\ndata: {encoded}\n\n".encode("ascii")
+                    continue
+                if closed:
+                    payload = json.dumps({"reason": reason or "会话已结束"}, ensure_ascii=False)
+                    yield f"event: closed\ndata: {payload}\n\n".encode("utf-8")
+                    break
+                yield b": ping\n\n"
+        finally:
+            with self._lock:
+                self._streams = max(0, self._streams - 1)
+                if self._streams == 0:
+                    self._disconnect_since = time.time()
 
 
 class TerminalManager:
@@ -282,15 +301,35 @@ class TerminalManager:
     def _cleanup_locked(self) -> None:
         now = time.time()
         for sid, sess in list(self._sessions.items()):
-            expired = sess.closed or now - sess.last_active > IDLE_TIMEOUT
+            expired = (
+                sess.closed
+                or now - sess.last_active > IDLE_TIMEOUT
+                or sess.detached_for(now) > DISCONNECT_GRACE
+            )
             if expired:
+                reason = (
+                    "长时间无操作，会话已自动结束"
+                    if not sess.closed and now - sess.last_active > IDLE_TIMEOUT
+                    else "浏览器已断开，会话自动清理"
+                )
                 if not sess.closed:
-                    sess.close("长时间无操作，会话已自动结束")
+                    sess.close(reason)
                 self._sessions.pop(sid, None)
 
     def create(self, cols: int = 100, rows: int = 30) -> TerminalSession:
         with self._lock:
             self._cleanup_locked()
+            if len(self._sessions) >= self._max_sessions:
+                # 先回收浏览器已断开/刷新遗留的旧会话，避免刷新几次后顶满上限
+                detached = [
+                    (sid, sess) for sid, sess in self._sessions.items()
+                    if sess.detached_for() > 0
+                ]
+                if detached:
+                    sid, sess = max(detached, key=lambda item: item[1].detached_for())
+                    self._sessions.pop(sid, None)
+                    sess.close("被新会话替换")
+                    logger.info("回收已断开的旧网页终端会话：%s", sid[:8])
             if len(self._sessions) >= self._max_sessions:
                 raise RuntimeError(
                     f"终端会话数已达上限（{self._max_sessions} 个），请先断开旧会话"

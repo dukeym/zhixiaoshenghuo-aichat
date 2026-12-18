@@ -166,6 +166,22 @@ class WebTerminalTest(unittest.TestCase):
             400,
         )
 
+    def test_disconnected_session_reclaimed_at_limit(self):
+        self.login()
+        first = self.create_session()
+        session = self.manager.get(first)
+        stream = session.iter_sse(0)
+        next(stream)  # 模拟浏览器连上 SSE
+        self.assertEqual(session.detached_for(), 0.0)
+        stream.close()  # 模拟浏览器刷新/关闭导致 SSE 断开
+        self.assertGreater(session.detached_for(), 0.0)
+        second = self.create_session()
+        third = self.create_session()  # 第 3 个顶到上限，应回收已断开的旧会话
+        self.assertNotEqual(first, third)
+        self.assertIn(second, (second, third))
+        self.assertIsNone(self.manager.get(first))
+        self.assertIsNotNone(session.proc.poll())
+
     def test_session_limit(self):
         self.login()
         first = self.create_session()

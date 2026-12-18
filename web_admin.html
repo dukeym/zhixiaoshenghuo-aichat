@@ -780,6 +780,9 @@ $("menu-btn").addEventListener("click", (event) => {
 });
 
 $("scrim").addEventListener("click", () => setDrawer(false));
+document.querySelectorAll(".nav-item").forEach((el) => {
+  el.addEventListener("click", () => { if (narrow()) setDrawer(false); });
+});
 
 document.addEventListener("click", (event) => {
   if (!narrow() || !$("sidebar").classList.contains("open")) return;
