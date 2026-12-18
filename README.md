@@ -141,8 +141,10 @@ https://你的域名/wechat-webhook/你的secret
 `bot.py` 启动时会同时起一个 Flask 控制台，默认监听 `127.0.0.1:8081`，不阻塞轮询：
 
 ```text
-http://127.0.0.1:8081/?token=你的WEB_ADMIN_TOKEN
+http://127.0.0.1:8081
 ```
+
+首次打开会要求输入用户名和密码（`.env` 里的 `WEB_ADMIN_USER` / `WEB_ADMIN_PASSWORD`），登录后 7 天内免密，右上角「退出」可以立即注销。
 
 页面可以做四件事：
 
@@ -157,10 +159,11 @@ http://127.0.0.1:8081/?token=你的WEB_ADMIN_TOKEN
 WEB_ADMIN_ENABLED=true
 WEB_ADMIN_HOST=127.0.0.1
 WEB_ADMIN_PORT=8081
-WEB_ADMIN_TOKEN=自己设置的随机字符串
+WEB_ADMIN_USER=admin
+WEB_ADMIN_PASSWORD=自己设置的登录密码
 ```
 
-`WEB_ADMIN_HOST` 不是 `127.0.0.1` 时必须设置 `WEB_ADMIN_TOKEN`，否则控制台拒绝启动。公网访问沿用现有 Cloudflare Tunnel，加一条 ingress 指向 `127.0.0.1:8081` 即可；第一次访问带一次 `?token=...`，会写入 Cookie，之后直接打开。
+`WEB_ADMIN_HOST` 不是 `127.0.0.1` 时必须设置 `WEB_ADMIN_PASSWORD`，否则控制台拒绝启动。公网访问沿用现有 Cloudflare Tunnel，加一条 ingress 指向 `127.0.0.1:8081` 即可；打开域名登录一次，之后 7 天内免密。
 
 ## 配置和数据
 

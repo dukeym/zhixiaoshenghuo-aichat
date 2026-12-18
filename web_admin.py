@@ -1,17 +1,19 @@
 """Web 控制台：查看运行状态、切换开关和模型。
 
 默认只监听 127.0.0.1，靠 Cloudflare Tunnel 或反向代理对外提供服务。
-设置 WEB_ADMIN_TOKEN 后所有请求都要带令牌，否则拒绝访问。
+对外监听时必须设置 WEB_ADMIN_PASSWORD，用 WEB_ADMIN_USER 登录，
+登录态保存在签名 Cookie（Flask session）里，退出即失效。
 """
 
 import logging
 import os
 import secrets
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 
-from flask import Flask, jsonify, make_response, request, send_file
+from flask import Flask, jsonify, request, send_file, session
 
 import config
 import runtime_switches
@@ -59,34 +61,110 @@ def _as_bool(value) -> bool:
     return str(value).strip().lower() in {"1", "true", "on", "yes"}
 
 
-def create_app(service=None, database=None, token=None) -> Flask:
+LOGIN_FAIL_LIMIT = 5
+LOGIN_FAIL_WINDOW = 300
+PUBLIC_PATHS = {"/", "/api/login", "/api/session"}
+
+
+def create_app(service=None, database=None, username=None, password=None) -> Flask:
     """构建 Flask 应用。service 为 None 时表示没有跟随 bot 进程启动。"""
     app = Flask(__name__)
     db = database or Database()
     runtime_switches.setup(db)
 
-    expected = (config.WEB_ADMIN_TOKEN if token is None else token) or ""
-    app.config["WEB_ADMIN_TOKEN"] = expected
+    admin_user = (config.WEB_ADMIN_USER if username is None else username) or "admin"
+    admin_password = (config.WEB_ADMIN_PASSWORD if password is None else password) or ""
+    app.secret_key = config.WEB_ADMIN_SECRET or secrets.token_hex(32)
+    app.config.update(
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    )
 
-    def supplied_token() -> str:
-        value = request.headers.get("X-Web-Token", "")
-        if value:
-            return value
-        authorization = request.headers.get("Authorization", "")
-        if authorization.lower().startswith("bearer "):
-            return authorization[7:].strip()
-        return request.args.get("token", "") or request.cookies.get(
-            "web_admin_token", ""
-        )
+    failures: dict[str, list[float]] = {}
+    failures_lock = Lock()
+
+    def client_key() -> str:
+        """Tunnel 后面 remote_addr 都是 127.0.0.1，优先用 Cloudflare 带的真实 IP。"""
+        forwarded = request.headers.get("CF-Connecting-IP", "").strip()
+        if not forwarded:
+            forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        return forwarded or request.remote_addr or "unknown"
+
+    def lock_seconds(key: str) -> int:
+        now = time.time()
+        with failures_lock:
+            stamps = [t for t in failures.get(key, []) if now - t < LOGIN_FAIL_WINDOW]
+            failures[key] = stamps
+            if len(stamps) < LOGIN_FAIL_LIMIT:
+                return 0
+            return int(LOGIN_FAIL_WINDOW - (now - stamps[0])) + 1
+
+    def record_failure(key: str) -> int:
+        now = time.time()
+        with failures_lock:
+            stamps = [t for t in failures.get(key, []) if now - t < LOGIN_FAIL_WINDOW]
+            stamps.append(now)
+            failures[key] = stamps
+            return max(LOGIN_FAIL_LIMIT - len(stamps), 0)
 
     @app.before_request
-    def check_token():
-        if not expected:
+    def require_login():
+        # 页面里的写操作都带这个头，用来挡住跨站表单提交（配合 SameSite=Lax）。
+        if request.method == "POST" and request.path != "/api/login":
+            if request.headers.get("X-Web-Client") != "1":
+                return jsonify({"ok": False, "error": "缺少 X-Web-Client 头"}), 403
+        if not admin_password:
             return None
-        value = supplied_token()
-        if value and secrets.compare_digest(value, expected):
+        if request.path in PUBLIC_PATHS:
             return None
-        return jsonify({"ok": False, "error": "未授权，请带上正确的 token"}), 401
+        if session.get("user") == admin_user:
+            return None
+        return jsonify({"ok": False, "error": "未登录", "login": True}), 401
+
+    @app.get("/api/session")
+    def session_info():
+        authed = session.get("user") == admin_user
+        return jsonify(
+            {
+                "ok": True,
+                "login_required": bool(admin_password),
+                "authenticated": authed or not admin_password,
+                "user": session.get("user", ""),
+                "login_at": session.get("login_at", ""),
+            }
+        )
+
+    @app.post("/api/login")
+    def login():
+        if not admin_password:
+            return jsonify({"ok": False, "error": "服务端没有设置 WEB_ADMIN_PASSWORD"}), 400
+        key = client_key()
+        remaining = lock_seconds(key)
+        if remaining:
+            return jsonify(
+                {"ok": False, "error": f"密码错误次数过多，{remaining} 秒后再试"}
+            ), 429
+        payload = request.get_json(silent=True) or {}
+        username = str(payload.get("username", "")).strip()
+        password = str(payload.get("password", ""))
+        if not (
+            secrets.compare_digest(username, admin_user)
+            and secrets.compare_digest(password, admin_password)
+        ):
+            left = record_failure(key)
+            hint = f"，还可尝试 {left} 次" if left else "，已锁定 5 分钟"
+            return jsonify({"ok": False, "error": "用户名或密码不正确" + hint}), 401
+        session.clear()
+        session.permanent = True
+        session["user"] = admin_user
+        session["login_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        return jsonify({"ok": True, "user": admin_user})
+
+    @app.post("/api/logout")
+    def logout():
+        session.clear()
+        return jsonify({"ok": True})
 
     def build_status() -> dict:
         provider = (
@@ -152,16 +230,7 @@ def create_app(service=None, database=None, token=None) -> Flask:
 
     @app.get("/")
     def index():
-        response = make_response(send_file(PAGE_PATH, mimetype="text/html"))
-        if request.args.get("token"):
-            response.set_cookie(
-                "web_admin_token",
-                request.args["token"],
-                max_age=30 * 24 * 3600,
-                httponly=True,
-                samesite="Lax",
-            )
-        return response
+        return send_file(PAGE_PATH, mimetype="text/html")
 
     @app.get("/api/status")
     def status():
@@ -247,9 +316,9 @@ def start(service=None, database=None, logger=None) -> Thread | None:
         logger.info("Web 控制台未启用（WEB_ADMIN_ENABLED=false）")
         return None
 
-    if not config.WEB_ADMIN_TOKEN and config.WEB_ADMIN_HOST not in LOOPBACK_HOSTS:
+    if not config.WEB_ADMIN_PASSWORD and config.WEB_ADMIN_HOST not in LOOPBACK_HOSTS:
         logger.error(
-            "Web 控制台拒绝启动：监听 %s 时必须设置 WEB_ADMIN_TOKEN",
+            "Web 控制台拒绝启动：监听 %s 时必须设置 WEB_ADMIN_PASSWORD",
             config.WEB_ADMIN_HOST,
         )
         return None
@@ -277,6 +346,8 @@ def start(service=None, database=None, logger=None) -> Thread | None:
         config.WEB_ADMIN_HOST,
         config.WEB_ADMIN_PORT,
     )
-    if not config.WEB_ADMIN_TOKEN:
-        logger.warning("未设置 WEB_ADMIN_TOKEN，控制台仅本机可访问且没有鉴权")
+    if config.WEB_ADMIN_PASSWORD:
+        logger.info("控制台登录用户：%s", config.WEB_ADMIN_USER or "admin")
+    else:
+        logger.warning("未设置 WEB_ADMIN_PASSWORD，控制台没有登录鉴权")
     return thread

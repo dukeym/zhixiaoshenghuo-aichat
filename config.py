@@ -142,7 +142,9 @@ WEB_ADMIN_ENABLED = (
 )
 WEB_ADMIN_HOST = os.getenv("WEB_ADMIN_HOST", "127.0.0.1")
 WEB_ADMIN_PORT = int(os.getenv("WEB_ADMIN_PORT", "8081"))
-WEB_ADMIN_TOKEN = os.getenv("WEB_ADMIN_TOKEN", "")
+WEB_ADMIN_USER = os.getenv("WEB_ADMIN_USER", "admin")
+WEB_ADMIN_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "")
+WEB_ADMIN_SECRET = os.getenv("WEB_ADMIN_SECRET", "")
 
 WEATHER_LOCATION = os.getenv("WEATHER_LOCATION", "邯郸")
 WEATHER_TIMEOUT = float(os.getenv("WEATHER_TIMEOUT", "8"))

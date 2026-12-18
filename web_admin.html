@@ -179,12 +179,78 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   .toast.bad { border-color: rgba(248, 113, 113, .5); color: #ffc9c9; }
+  .ghost {
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 8px;
+    padding: 5px 12px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .ghost:hover { color: var(--text); border-color: #3a4152; }
+  .login {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(8, 10, 14, .82);
+    backdrop-filter: blur(6px);
+  }
+  .login.show { display: flex; }
+  .login form {
+    width: 100%;
+    max-width: 340px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 22px 20px;
+  }
+  .login h2 {
+    margin: 0 0 4px;
+    font-size: 16px;
+    color: var(--text);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .login p.sub { margin: 0 0 16px; color: var(--muted); font-size: 12.5px; }
+  .login label { display: block; font-size: 12.5px; color: var(--muted); margin: 12px 0 6px; }
+  .login input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--text);
+    font-size: 15px;
+  }
+  .login input:focus { outline: none; border-color: rgba(79, 140, 255, .6); }
+  .login button[type=submit] {
+    width: 100%;
+    margin-top: 18px;
+    padding: 11px 14px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .login button[type=submit]:disabled { opacity: .6; cursor: progress; }
+  .login .err { color: #ffc9c9; font-size: 13px; margin-top: 12px; min-height: 18px; }
 </style>
 </head>
 <body>
 <header>
   <h1>班牌助手控制台</h1>
-  <div class="meta"><span id="dot" class="dot"></span><span id="server-time">连接中…</span></div>
+  <div class="meta">
+    <span id="dot" class="dot"></span><span id="server-time">连接中…</span>
+    <button class="ghost" id="logout" style="display:none">退出</button>
+  </div>
 </header>
 
 <main>
@@ -222,6 +288,19 @@
   </section>
 </main>
 
+<div class="login" id="login">
+  <form id="login-form" autocomplete="on">
+    <h2>登录控制台</h2>
+    <p class="sub">班牌助手 · 需要账号密码</p>
+    <label for="username">用户名</label>
+    <input id="username" name="username" autocomplete="username" required>
+    <label for="password">密码</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit" id="login-submit">登录</button>
+    <div class="err" id="login-err"></div>
+  </form>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -237,18 +316,85 @@ function toast(text, bad) {
 }
 
 async function api(path, options) {
-  const response = await fetch(path, Object.assign({ headers: {} }, options || {}));
+  const opts = Object.assign({ headers: {} }, options || {});
+  opts.headers = Object.assign({ "X-Web-Client": "1" }, opts.headers);
+  const response = await fetch(path, opts);
+  const data = await response.json().catch(() => ({}));
   if (response.status === 401) {
-    $("banner").style.display = "block";
-    $("banner").textContent = "未授权：请在地址后加上 ?token=你的令牌，例如 /?token=abc123";
+    if (data.login) showLogin();
     throw new Error("unauthorized");
   }
-  const data = await response.json().catch(() => ({}));
   if (!response.ok || data.ok === false) {
     throw new Error(data.error || ("请求失败 " + response.status));
   }
   return data;
 }
+
+function showLogin() {
+  $("login").classList.add("show");
+  $("logout").style.display = "none";
+  $("dot").className = "dot";
+  $("server-time").textContent = "未登录";
+  setTimeout(() => { try { $("username").focus(); } catch (e) {} }, 60);
+}
+
+function startPolling() {
+  $("login").classList.remove("show");
+  $("logout").style.display = "";
+  loadStatus();
+  loadMessages();
+  loadLog();
+  setInterval(loadStatus, 3000);
+  setInterval(loadMessages, 5000);
+  setInterval(loadLog, 5000);
+}
+
+async function boot() {
+  try {
+    const info = await fetch("/api/session").then((r) => r.json());
+    if (info.login_required && !info.authenticated) {
+      showLogin();
+      return;
+    }
+  } catch (err) {
+    /* 连不上时让下面的轮询去报错 */
+  }
+  startPolling();
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("login-submit");
+  button.disabled = true;
+  $("login-err").textContent = "";
+  try {
+    const response = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: $("username").value.trim(),
+        password: $("password").value,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok === false) {
+      throw new Error(data.error || "登录失败");
+    }
+    $("password").value = "";
+    startPolling();
+  } catch (err) {
+    $("login-err").textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  try {
+    await fetch("/api/logout", { method: "POST", headers: { "X-Web-Client": "1" } });
+  } catch (err) { /* 忽略 */ }
+  showLogin();
+});
 
 async function loadStatus() {
   try {
@@ -372,12 +518,7 @@ async function loadLog() {
   } catch (err) { /* 状态轮询会提示 */ }
 }
 
-loadStatus();
-loadMessages();
-loadLog();
-setInterval(loadStatus, 3000);
-setInterval(loadMessages, 5000);
-setInterval(loadLog, 5000);
+boot();
 </script>
 </body>
 </html>

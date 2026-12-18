@@ -148,17 +148,19 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 WEB_ADMIN_ENABLED=true
 WEB_ADMIN_HOST=127.0.0.1
 WEB_ADMIN_PORT=8081
-WEB_ADMIN_TOKEN=随机字符串
+WEB_ADMIN_USER=admin
+WEB_ADMIN_PASSWORD=登录密码
+WEB_ADMIN_SECRET=可选，固定 session 密钥
 ```
 
-鉴权：设置 token 后所有请求都要带 `?token=`、`X-Web-Token` 头或 Cookie；没设 token 时只允许监听回环地址，监听其他地址会拒绝启动。
+鉴权：账号密码登录，登录态是 Flask 签名 Cookie（`HttpOnly`、`SameSite=Lax`、7 天），`/api/login` 连续 5 次失败锁定该 IP 5 分钟；页面里的写操作还要带 `X-Web-Client: 1` 头，用来挡跨站表单提交。没设 `WEB_ADMIN_PASSWORD` 时只允许监听回环地址，监听其他地址会拒绝启动。
 
-正式服务器的公网入口是 `https://admin.dukeym.sryze.cc`，由同一个 Cloudflare Tunnel 转发到 `127.0.0.1:8081`（ingress 里第二条 hostname），token 在服务器 `.env` 的 `WEB_ADMIN_TOKEN`。
+正式服务器的公网入口是 `https://admin.dukeym.sryze.cc`，由同一个 Cloudflare Tunnel 转发到 `127.0.0.1:8081`（ingress 里第二条 hostname），账号密码在服务器 `.env` 的 `WEB_ADMIN_USER` / `WEB_ADMIN_PASSWORD`。
 
 失败表现和排查：
 
 - 8081 打不开：端口被占用或 `WEB_ADMIN_ENABLED=false`，看 `bot.log` 里的「Web 控制台」日志。
-- 返回 401：token 不对，用 `/?token=...` 重新打开一次。
+- 返回 401：登录态过期或没登录，重新输账号密码；连续输错 5 次会被锁 5 分钟（换 IP 或等窗口过期）。
 - 点模型提示「控制台没有跟随 bot.py 启动」：`web_admin` 单独运行时没有 AIService，模型切换必须随 `bot.py` 启动。
 - 开关点了没反应：确认主循环走的是 `runtime_switches.is_on()`，而且控制台和 bot 指向同一个数据库。
 
