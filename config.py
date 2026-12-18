@@ -154,6 +154,8 @@ WEATHER_LOCATION = os.getenv("WEATHER_LOCATION", "邯郸")
 WEATHER_TIMEOUT = float(os.getenv("WEATHER_TIMEOUT", "8"))
 JUHE_NBA_KEY = os.getenv("JUHE_NBA_KEY", "")
 RAPIDAPI_NBA_KEY = os.getenv("RAPIDAPI_NBA_KEY", "")
+# TheSportsDB 公开测试 key，默认 123；有自己 key 时填这里
+THESPORTSDB_KEY = os.getenv("THESPORTSDB_KEY", "123")
 WECHAT_WEBHOOK_HOST = os.getenv("WECHAT_WEBHOOK_HOST", "0.0.0.0")
 WECHAT_WEBHOOK_PORT = int(os.getenv("WECHAT_WEBHOOK_PORT", "8080"))
 WECHAT_WEBHOOK_SECRET = os.getenv("WECHAT_WEBHOOK_SECRET", "")

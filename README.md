@@ -42,7 +42,7 @@ python terminal_chat.py
 
 `web_search.py`：Kimi Basic、Kimi Pro 联网搜索兼容逻辑。
 
-`nba.py`：独立 NBA 模块，数据来自 ESPN 公开记分牌（RapidAPI 备用），不经过 AI；详见 [NBA.md](NBA.md)。
+`nba.py`：独立 NBA 模块，数据来自 TheSportsDB 公开接口（ESPN、RapidAPI 依次兜底），不经过 AI；详见 [NBA.md](NBA.md)。
 
 `pet.py`：电子宠物和任务数据。
 
@@ -183,7 +183,7 @@ WEB_ADMIN_PASSWORD=自己设置的登录密码
 
 ## 配置和数据
 
-配置模板在 `.env.example`。重要变量包括 `POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`RAPIDAPI_NBA_KEY`、`NTFY_TOPIC`、`WECHAT_WEBHOOK_*` 和 `WEB_ADMIN_*`。班牌历史接口默认每 10 秒轮询一次，上课前后等高峰时段（`FAST_POLL_WINDOWS`）用 `FAST_POLL_INTERVAL`，默认 3 秒；不要再低于 1 秒，避免触发接口限流。
+配置模板在 `.env.example`。重要变量包括 `POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`RAPIDAPI_NBA_KEY`、`THESPORTSDB_KEY`、`NTFY_TOPIC`、`WECHAT_WEBHOOK_*` 和 `WEB_ADMIN_*`。班牌历史接口默认每 10 秒轮询一次，上课前后等高峰时段（`FAST_POLL_WINDOWS`）用 `FAST_POLL_INTERVAL`，默认 3 秒；不要再低于 1 秒，避免触发接口限流。
 
 `.env`、SQLite 数据库、日志和临时附件都不应提交。正式机器人和终端模拟使用不同数据库。
 
@@ -195,6 +195,6 @@ python -m unittest discover
 git diff --check
 ```
 
-修改真实发送功能时，优先使用终端模式或关闭 `AI_SEND_ENABLED` 测试。103 错误检查登录信息；模型编码错误检查 `deepseek_api.py`；ntfy 问题检查主题和 HTTPS；Webhook 问题检查 bot、端口、Tunnel 和 secret；NBA 问题先看 ESPN 是否可达，再看备用 RapidAPI key 和额度；控制台打不开检查 `WEB_ADMIN_*` 和 8081 端口占用。
+修改真实发送功能时，优先使用终端模式或关闭 `AI_SEND_ENABLED` 测试。103 错误检查登录信息；模型编码错误检查 `deepseek_api.py`；ntfy 问题检查主题和 HTTPS；Webhook 问题检查 bot、端口、Tunnel 和 secret；NBA 问题先看 TheSportsDB 是否可达（被墙就换 key 或加代理），再看 ESPN 是否 403、RapidAPI 额度是否用尽；控制台打不开检查 `WEB_ADMIN_*` 和 8081 端口占用。
 
 接手时建议先读本文件，再读 `config.py`、`ai_service.py`、`bot.py` 和对应功能模块。新增命令时同时更新命令表、模块帮助和测试。
