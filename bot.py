@@ -5,6 +5,7 @@ import config
 import runtime_switches
 import web_admin
 from ai_service import AIService
+from message_assembler import MessageAssembler
 from message_processor import MessageProcessor
 from app_logging import get_logger
 from wechat_webhook import WeChatWebhook
@@ -78,6 +79,7 @@ def main():
     processor = MessageProcessor()
     runtime_switches.setup(processor.db)
     ai = AIService()
+    assembler = MessageAssembler()
     ai.bridge.set_forwarder(processor.api.send_message)
     ai.bridge.restore_active()
     WeChatWebhook(
@@ -123,6 +125,18 @@ def main():
                             message["messageGuid"])
 
                 try:
+                    assembled = assembler.feed(message.get("messageContent", ""))
+                    if assembled.notice and ai_send:
+                        for part in split_message(assembled.notice, 150):
+                            processor.api.send_message(part)
+                    if assembled.text is None:
+                        # 这一段只是续行，等后续分段，先标记免得重复轮询。
+                        processor.db.mark_processed(message["messageGuid"])
+                        processor.db.mark_replied(message["messageGuid"])
+                        logger.info("已缓存分段，累计 %s 字", assembler.pending_chars())
+                        continue
+                    message = dict(message, messageContent=assembled.text)
+
                     reply = ai.reply_to(message)
 
                     logger.info("AI 回复: %s", reply)

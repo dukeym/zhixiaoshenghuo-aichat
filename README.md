@@ -34,6 +34,8 @@ python terminal_chat.py
 
 `message_processor.py`：拉取消息和去重。
 
+`message_assembler.py`：把带续行符的连续消息拼成一条。
+
 `deepseek_api.py`：DeepSeek/MiMo/Kimi 聊天切换、重试、编码清理和 tool_call 处理。
 
 `weather.py`：天气查询。
@@ -84,6 +86,20 @@ python terminal_chat.py
 模块帮助：`/task help`、`/weather help`、`/nba help`、`/m help`、`/mset help`、`/search help`、`/price help`、`/model help`、`/stats help`。
 
 `/switch chat` 和 `/switch search` 可以查看当前选择；`/model` 同时显示聊天模型和搜索模型。Kimi 聊天使用 `MOONSHOT_API_KEY`，Kimi 搜索使用同一个 Key；Basic 和 Pro 分别对应 Kimi 的两个搜索接口。
+
+## 分段发送（长消息续行）
+
+班牌输入框字数有限，长内容可以分几条发：**行尾加一个反斜杠 `\`（中文输入法的全角 `＼` 也认）表示"这段还没说完"**，最后一段不带反斜杠，机器人把几段拼成一条再处理。
+
+```text
+第 1 条：请帮我总结下面这段通知，重点是时间和地点\
+第 2 条：本周五下午三点在报告厅召开家长会，请各位家长\
+第 3 条：准时参加，会前十分钟签到。
+```
+
+- 中间几段不会有任何回复，只有最后一段收尾后回一次，不刷屏。
+- 只有普通文本拼接；`/` 开头的命令优先执行，没拼完的内容会被丢弃并提示一句。
+- 默认 120 秒没有下文就放弃（`MESSAGE_SEGMENT_TIMEOUT`），拼接总长上限 2000 字（`MESSAGE_SEGMENT_MAX_CHARS`），超限整段作废。
 
 ## 定时任务
 

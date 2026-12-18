@@ -122,7 +122,26 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 
 绑定参数支持 `-H`、`-hist`、`-history`（可放在主题名前后），用于补发当天 0 点以来 ntfy 服务器缓存的消息；收到的消息 ID 保存在 `message_bridge.db` 的 `received_messages` 表中，避免重复转发。`/mset -h` 查看模块帮助。
 
-## 7. Web 控制台
+## 7. 分段消息拼接
+
+班牌输入框有字数限制，`message_assembler.py` 负责把连续几条拼成一条再交给 AI。
+
+约定：消息以反斜杠结尾表示还有下一段，半角 `\` 和全角 `＼` 都认；最后一段不带反斜杠时触发处理。拼接状态存在进程内存里（不分人、不落库），`bot.py` 每收到一条消息先过 `assembler.feed()`：
+
+- 返回 `text=None` 表示这段只是续行：本轮不回复，同时把这条消息标成已处理，避免下一轮轮询重复拿到。
+- 返回 `text` 表示拼接完成或本来就是单条消息，继续走原来的 `ai.reply_to()`。
+- 返回 `notice` 是需要直接回给班牌的一句提示（超时取消、超长作废、命令打断）。
+
+规则：
+
+- 以 `/` 开头的命令不参与拼接，直接执行，并清空没拼完的内容。
+- `MESSAGE_SEGMENT_TIMEOUT`（默认 120 秒）内没有下文就放弃，用户下次再发按新消息处理。
+- 拼接总长超过 `MESSAGE_SEGMENT_MAX_CHARS`（默认 2000 字）整段作废。
+- 段落之间用换行拼接，中文和列表都能保持可读。
+
+新增行为只在 `bot.py` 主循环里加了一层，命令、AI、天气、宠物都不需要改。
+
+## 8. Web 控制台
 
 `bot.py` 启动时会在后台线程里起一个 Flask 应用，监听 `127.0.0.1:8081`，和轮询、Webhook 同一个进程，不阻塞主循环。
 
@@ -164,7 +183,7 @@ WEB_ADMIN_SECRET=可选，固定 session 密钥
 - 点模型提示「控制台没有跟随 bot.py 启动」：`web_admin` 单独运行时没有 AIService，模型切换必须随 `bot.py` 启动。
 - 开关点了没反应：确认主循环走的是 `runtime_switches.is_on()`，而且控制台和 bot 指向同一个数据库。
 
-## 8. 配置和数据
+## 9. 配置和数据
 
 `.env.example` 是配置模板，`.env` 是本机真实配置，禁止提交。关键配置分为：
 
@@ -176,14 +195,14 @@ WEB_ADMIN_SECRET=可选，固定 session 密钥
 
 SQLite 数据库、日志、虚拟环境和临时附件不属于源代码，不要提交。正式机器人和终端模式使用不同数据库。
 
-## 9. 测试和排查
+## 10. 测试和排查
 
 基础检查：
 
 ```bash
 python -m py_compile *.py
 python -m unittest discover
-python -m unittest test_web_admin
+python -m unittest test_web_admin test_ddns test_message_assembler
 git diff --check
 service zhixiaoshenghuo-aichat status
 service cloudflared status
@@ -207,7 +226,7 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 - Kimi 切换失败：检查 `.env` 是否有 `MOONSHOT_API_KEY`，重启服务后再试。
 - 搜索无结果：检查搜索开关、Key、搜索服务选择和日志中的 API 错误。
 
-## 10. 新功能开发规范
+## 11. 新功能开发规范
 
 每个新功能至少同时完成：
 
@@ -218,6 +237,6 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 5. 更新 `.env.example`，但不提交真实密钥。
 6. 提交信息说明功能目的，并在重启服务前确认 `git diff --check` 通过。
 
-## 11. 接手顺序
+## 12. 接手顺序
 
 先读本文件和 README，再读 `config.py`、`bot.py`、`ai_service.py`。涉及模型时读 `deepseek_api.py` 和 `web_search.py`；涉及微信转发时读 `wechat_webhook.py`、`message_sender.py` 和 Cloudflare Tunnel 配置。

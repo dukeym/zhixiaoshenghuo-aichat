@@ -142,6 +142,10 @@ WEB_ADMIN_ENABLED = (
 )
 WEB_ADMIN_HOST = os.getenv("WEB_ADMIN_HOST", "127.0.0.1")
 WEB_ADMIN_PORT = int(os.getenv("WEB_ADMIN_PORT", "8081"))
+# 分段拼接：行尾反斜杠续行，超时放弃，超长作废
+MESSAGE_SEGMENT_TIMEOUT = float(os.getenv("MESSAGE_SEGMENT_TIMEOUT", "120"))
+MESSAGE_SEGMENT_MAX_CHARS = int(os.getenv("MESSAGE_SEGMENT_MAX_CHARS", "2000"))
+
 WEB_ADMIN_USER = os.getenv("WEB_ADMIN_USER", "admin")
 WEB_ADMIN_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "")
 WEB_ADMIN_SECRET = os.getenv("WEB_ADMIN_SECRET", "")
