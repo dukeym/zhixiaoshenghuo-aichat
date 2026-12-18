@@ -153,6 +153,8 @@ WEB_ADMIN_TOKEN=随机字符串
 
 鉴权：设置 token 后所有请求都要带 `?token=`、`X-Web-Token` 头或 Cookie；没设 token 时只允许监听回环地址，监听其他地址会拒绝启动。
 
+正式服务器的公网入口是 `https://admin.dukeym.sryze.cc`，由同一个 Cloudflare Tunnel 转发到 `127.0.0.1:8081`（ingress 里第二条 hostname），token 在服务器 `.env` 的 `WEB_ADMIN_TOKEN`。
+
 失败表现和排查：
 
 - 8081 打不开：端口被占用或 `WEB_ADMIN_ENABLED=false`，看 `bot.log` 里的「Web 控制台」日志。
@@ -196,7 +198,7 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 
 常见错误：
 
-- Cloudflare 530：Tunnel 没有活动连接器，先检查 `cloudflared tunnel info`。
+- Cloudflare 530：Tunnel 没有活动连接器，先检查 `cloudflared tunnel info`。本机网络会把 DNS 解析成 `198.18.x.x` 假 IP，QUIC 走不通，`/etc/cloudflared/config.yml` 必须保留 `protocol: http2`；日志里出现 `failed to dial to edge with quic` 就是这个原因。
 - Cloudflare 502：Tunnel 在线但 `bot.py` 没监听 8080，检查聊天助手服务和本地 curl。
 - 证书错误：检查 Cloudflare zone 是否 Active、Universal SSL 和橙色代理状态。
 - 103：班牌授权、Cookie 或登录信息失效。
