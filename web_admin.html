@@ -280,6 +280,23 @@
     word-break: break-all;
   }
   .empty { padding: 16px 15px; color: var(--muted); font-size: 13.5px; }
+  /* ---------- 网页终端 ---------- */
+  .terminal-shell {
+    height: calc(100vh - 245px);
+    min-height: 420px;
+    padding: 10px 12px;
+    background: #080b10;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  #terminal { width: 100%; height: 100%; }
+  .terminal-shell .xterm { height: 100%; }
+  .terminal-shell .xterm-viewport { background: #080b10 !important; }
+  .term-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .term-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
+  .term-status.on::before { background: var(--ok); box-shadow: 0 0 0 3px rgba(52, 211, 153, .15); }
+  .term-status.bad::before { background: var(--bad); }
   /* 访客身份：只有概览和自己的账号页 */
   body.guest .nav-item[data-view="switches"],
   body.guest .nav-item[data-view="chat"],
@@ -382,6 +399,9 @@
     }
     .shell { display: block; }
     .content { padding: 14px 12px 48px; }
+    .view-head { flex-wrap: wrap; }
+    .view-head .tools { flex-wrap: wrap; }
+    .terminal-shell { height: calc(100vh - 300px); min-height: 340px; padding: 8px; }
 
     .sidebar {
       position: fixed;
@@ -426,6 +446,7 @@
     .side-logout { width: 100%; }
   }
 </style>
+<link rel="stylesheet" href="/assets/terminal/xterm.min.css">
 </head>
 <body>
 <header class="topbar">
@@ -466,6 +487,10 @@
     <a class="nav-item" data-view="log" href="#/log">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 9 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>
       运行日志
+    </a>
+    <a class="nav-item admin-only" data-view="terminal" href="#/terminal">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      网页终端
     </a>
     <div class="nav-sep"></div>
     <a class="nav-item" data-view="account" href="#/account">
@@ -592,6 +617,23 @@
       <div class="panel"><pre class="log" id="log">加载中…</pre></div>
     </section>
 
+    <section class="view admin-only" data-view="terminal">
+      <div class="view-head">
+        <div>
+          <h2>网页终端</h2>
+          <p>服务器 SSH 交互终端（仅管理员，等同于本机 ssh 到服务器）</p>
+        </div>
+        <div class="tools">
+          <span class="term-status" id="term-status">未连接</span>
+          <button class="ghost" id="term-reconnect">重连</button>
+          <button class="ghost" id="term-new">新会话</button>
+          <button class="ghost" id="term-close">断开</button>
+        </div>
+      </div>
+      <div class="terminal-shell"><div id="terminal"></div></div>
+      <p class="hint" style="margin-top:10px">直接在这里输入命令操作服务器（root shell），等同于 SSH 登录本机。终端走当前管理员登录态，访客账号不可见也不能调用；4 小时无操作自动结束。</p>
+    </section>
+
     <section class="view" data-view="account">
       <div class="view-head">
         <div>
@@ -656,9 +698,11 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="/assets/terminal/xterm.min.js"></script>
+<script src="/assets/terminal/addon-fit.min.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "account"];
+const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "terminal", "account"];
 const state = { status: null, accounts: [], view: "overview", loggedIn: false,
                 session: null, role: "", mustChange: false };
 let toastTimer = null;
@@ -715,6 +759,7 @@ function switchView(name) {
   if (narrow()) setDrawer(false);
   if (name === "messages") loadMessages();
   if (name === "log") loadLog();
+  if (name === "terminal") enterTerminal();
   if (name === "account") renderAccountView();
 }
 
@@ -744,6 +789,234 @@ document.addEventListener("click", (event) => {
 
 window.addEventListener("resize", () => {
   if (!narrow()) setDrawer(false);
+});
+
+/* ---------- 网页终端（Web SSH） ---------- */
+const termState = { term: null, fit: null, es: null, id: null, offset: 0, connecting: false };
+const termInput = { buf: "", sending: false, timer: null };
+
+/* 把连续按键合并成小批量并按顺序串行发送，避免多个 POST 乱序把输入打乱 */
+function queueTermInput(data) {
+  if (!termState.id) return;
+  termInput.buf += data;
+  if (termInput.timer || termInput.sending) return;
+  termInput.timer = setTimeout(flushTermInput, 18);
+}
+
+async function flushTermInput() {
+  termInput.timer = null;
+  if (termInput.sending || !termInput.buf) return;
+  if (!termState.id) { termInput.buf = ""; return; }
+  let chunk = termInput.buf;
+  termInput.buf = "";
+  // 单次请求不超过服务端上限，粘贴超长内容时分批
+  if (chunk.length > 24000) {
+    termInput.buf = chunk.slice(24000);
+    chunk = chunk.slice(0, 24000);
+  }
+  termInput.sending = true;
+  try {
+    await api("/api/ssh/input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: termState.id, data: chunk }),
+    });
+  } catch (err) {
+    if (err.message !== "unauthorized" && /不存在|结束/.test(err.message)) {
+      setTermStatus("会话已结束", "bad");
+      termState.id = null;
+    }
+  } finally {
+    termInput.sending = false;
+    if (termInput.buf && termState.id) {
+      if (!termInput.timer) termInput.timer = setTimeout(flushTermInput, 18);
+    } else if (!termState.id) {
+      termInput.buf = "";
+    }
+  }
+}
+
+function setTermStatus(text, kind) {
+  const el = $("term-status");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "term-status" + (kind ? " " + kind : "");
+}
+
+function initTerminal() {
+  if (termState.term) return true;
+  if (!window.Terminal) {
+    setTermStatus("终端组件加载失败", "bad");
+    return false;
+  }
+  const term = new window.Terminal({
+    cursorBlink: true,
+    fontSize: 14,
+    scrollback: 5000,
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace',
+    theme: {
+      background: "#080b10", foreground: "#d7deec", cursor: "#4f8cff",
+      selectionBackground: "rgba(79,140,255,.35)",
+    },
+  });
+  const fit = (window.FitAddon && window.FitAddon.FitAddon) ? new window.FitAddon.FitAddon() : null;
+  if (fit) term.loadAddon(fit);
+  term.open($("terminal"));
+  term.onData((data) => {
+    queueTermInput(data);
+  });
+  term.onResize(({ cols, rows }) => {
+    if (!termState.id) return;
+    api("/api/ssh/resize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: termState.id, cols: cols, rows: rows }),
+    }).catch(() => {});
+  });
+  termState.term = term;
+  termState.fit = fit;
+  window.addEventListener("resize", () => {
+    if (state.view === "terminal") setTimeout(fitTerminal, 60);
+  });
+  return true;
+}
+
+function fitTerminal() {
+  if (!termState.fit) return;
+  try { termState.fit.fit(); } catch (e) { /* 容器不可见时忽略 */ }
+}
+
+function closeTermStream() {
+  if (termState.es) {
+    try { termState.es.close(); } catch (e) {}
+    termState.es = null;
+  }
+}
+
+function openTerminalStream() {
+  closeTermStream();
+  if (!termState.id) return;
+  const es = new EventSource("/api/ssh/stream?id=" + encodeURIComponent(termState.id) + "&offset=" + termState.offset);
+  termState.es = es;
+  setTermStatus("连接中…", "");
+  es.onopen = () => setTermStatus("已连接", "on");
+  es.onmessage = (event) => {
+    if (!event.data) return;
+    const offset = parseInt(event.lastEventId || "", 10);
+    if (!isNaN(offset)) termState.offset = offset;
+    try {
+      const raw = atob(event.data);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      termState.term.write(bytes);
+    } catch (e) { /* 忽略单块解码错误 */ }
+  };
+  es.addEventListener("closed", (event) => {
+    let reason = "会话已结束";
+    try { reason = JSON.parse(event.data).reason || reason; } catch (e) {}
+    setTermStatus(reason, "");
+    termState.id = null;
+    termState.offset = 0;
+    closeTermStream();
+  });
+  es.onerror = () => {
+    if (es.readyState === EventSource.CLOSED) {
+      if (termState.es === es) {
+        termState.es = null;
+        if (termState.id) setTermStatus("连接断开，点「重连」继续", "bad");
+      }
+    } else if (es.readyState === EventSource.CONNECTING) {
+      setTermStatus("重连中…", "");
+    }
+  };
+}
+
+async function newTerminalSession() {
+  if (termState.connecting) return;
+  termState.connecting = true;
+  closeTermStream();
+  termInput.buf = "";
+  const oldId = termState.id;
+  termState.id = null;
+  termState.offset = 0;
+  if (oldId) {
+    // 不等待旧会话清理完成，服务端先从会话表摘除，避免创建新会话被阻塞
+    api("/api/ssh/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: oldId }),
+    }).catch(() => {});
+  }
+  setTermStatus("正在创建会话…", "");
+  try {
+    fitTerminal();
+    const term = termState.term;
+    const data = await api("/api/ssh/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cols: term.cols || 100, rows: term.rows || 30 }),
+    });
+    termState.id = data.id;
+    termState.offset = 0;
+    term.reset();
+    openTerminalStream();
+    term.focus();
+  } catch (err) {
+    if (err.message !== "unauthorized") setTermStatus(err.message || "创建终端失败", "bad");
+  } finally {
+    termState.connecting = false;
+  }
+}
+
+function enterTerminal() {
+  if (state.role === "guest") return;
+  if (!initTerminal()) return;
+  setTimeout(() => {
+    fitTerminal();
+    termState.term.focus();
+    if (!termState.id && !termState.connecting) newTerminalSession();
+    else if (termState.id && !termState.es) openTerminalStream();
+  }, 60);
+}
+
+$("term-new").addEventListener("click", () => {
+  if (!initTerminal()) return;
+  newTerminalSession();
+});
+
+$("term-reconnect").addEventListener("click", async () => {
+  if (!initTerminal()) return;
+  fitTerminal();
+  if (!termState.id) { newTerminalSession(); return; }
+  setTermStatus("连接中…", "");
+  try {
+    const term = termState.term;
+    await api("/api/ssh/resize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: termState.id, cols: term.cols || 100, rows: term.rows || 30 }),
+    });
+    openTerminalStream();
+  } catch (err) {
+    if (err.message !== "unauthorized") newTerminalSession();
+  }
+});
+
+$("term-close").addEventListener("click", () => {
+  const id = termState.id;
+  closeTermStream();
+  termInput.buf = "";
+  termState.id = null;
+  termState.offset = 0;
+  if (id) {
+    api("/api/ssh/close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: id }),
+    }).catch(() => {});
+  }
+  setTermStatus("未连接", "");
+  if (termState.term) termState.term.write("\r\n\x1b[2m[终端已断开]\x1b[0m\r\n");
 });
 
 /* ---------- 登录 ---------- */
@@ -823,6 +1096,18 @@ $("login-form").addEventListener("submit", async (event) => {
 });
 
 $("logout").addEventListener("click", async () => {
+  const termId = termState.id;
+  closeTermStream();
+  termState.id = null;
+  termState.offset = 0;
+  termInput.buf = "";
+  if (termId) {
+    fetch("/api/ssh/close", {
+      method: "POST",
+      headers: { "X-Web-Client": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ id: termId }),
+    }).catch(() => {});
+  }
   try {
     await fetch("/api/logout", { method: "POST", headers: { "X-Web-Client": "1" } });
   } catch (err) { /* 忽略 */ }

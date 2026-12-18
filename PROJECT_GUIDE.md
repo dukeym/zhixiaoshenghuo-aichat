@@ -169,7 +169,7 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 ```text
 顶部栏（sticky，56px）：只有标题「班牌助手控制台 · 智校生活 AI 助手」，不放图标和按钮
 ├─ 左侧边栏（216px）
-│    ├─ 导航：概览、功能开关、聊天模型、搜索模型、消息记录、运行日志、账号
+│    ├─ 导航：概览、功能开关、聊天模型、搜索模型、消息记录、运行日志、网页终端、账号
 │    └─ 底部：服务状态点+时间、轮询/PID、班牌账号切换、退出登录
 └─ 内容区：只渲染当前视图（#/overview、#/switches …），hash 路由切换
 ```
@@ -178,6 +178,7 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 
 - 概览：8 张状态卡（服务、轮询、消息总数、今日、当前模型、开关数、最后一条、PID）+ 常用开关（`ai_send`/`search`/`pet`）+ 最近 5 条消息。
 - 消息/日志视图各自有下拉（15/30/50 条、80/200/500 行）和刷新按钮，只在切到该视图时轮询，省请求。
+- 管理员专属的「网页终端」视图把 xterm.js + 本地 PTY 做的 Web SSH 嵌在侧边栏里，详见 8.3。
 - 窄屏（≤820px）改成 Material 风格抽屉：顶栏只留汉堡按钮 + 标题，点开后侧边栏从左侧滑出（272px，带半透明遮罩），导航、状态、账号、退出都在抽屉里；点遮罩、点导航项或窗口变宽都会自动收起。
 
 ### 8.2 登录账号与多班牌账号扩展点
@@ -204,6 +205,20 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 - 控制台「消息记录」和概览统计按当前选中的班牌账号过滤（`/api/accounts/select` 切换）。
 
 Cookie 自动刷新（`chat_api.py`）：抓包里的登录接口 `POST /main/ding/V4LoginByDingUserId` 只需要 `authorization` 请求头（不变）+ 固定的 `dingUserId`（`guardian_id`）和 `corpId`（`ding_corp_id`），响应头 Set-Cookie 会下发新的 `acw_tc`（`Max-Age=1800`），响应体 token 可能是续期的 authorization。接口返回 103、HTTP 401/403 或非 JSON（登录页 HTML）时自动调它刷新后重试；另外每 `COOKIE_REFRESH_INTERVAL` 秒（默认 1500，25 分钟）主动刷新一次。刷新结果通过回调写回 `chat_accounts.cookie / authorization`，重启后继续有效；`CHAT_COOKIE` 既支持完整的 `acw_tc=xxx`，也兼容只写裸值。
+
+### 8.3 网页终端（Web SSH，2026-12 新增）
+
+在学校只能打开网页时，可以直接在控制台里修服务器。`web_admin.html` 侧边栏有「网页终端」入口（仅管理员可见），里面用本地化的 `web_terminal/xterm.min.js`、`xterm.min.css`、`addon-fit.min.js`（xterm.js 5.5.0），不依赖外网 CDN。
+
+后端 `web_terminal.py` 在控制台进程里用 `pty.openpty()` 起一个 `/bin/bash -l`，效果等同于在这台服务器上 `ssh` 登录，不用额外暴露 22 端口也不用再配 SSH 密码：
+
+- `POST /api/ssh/session` 新建会话（带首次 cols/rows）；最多同时 4 个会话，重复新建要在前端先断开旧会话。
+- `POST /api/ssh/input` 写入按键/粘贴内容（单次 ≤64KB）；`POST /api/ssh/resize` 同步窗口大小（TIOCSWINSZ）。
+- `GET /api/ssh/stream?id=...` 是 SSE 输出流：每块输出 base64 后通过 `id:` 标记字节偏移，断线重连带 `Last-Event-ID`/`offset` 可续传最近 256KB；每 15 秒发 `: ping` 心跳，最后一个 `event: closed` 表示 shell 退出。
+- `POST /api/ssh/close` 手动结束会话，杀整个进程组；4 小时无输入也会自动结束。
+- 权限：所有 `/api/ssh/*` 在路由里再校验管理员身份，访客（`jbx`）一律 403；`/assets/terminal/*` 只放行三个白名单静态文件。前端把连续按键合并成 18ms 小批量、串行发送，避免多个 POST 乱序；输入、断开、切换会话都不会阻塞。
+
+注意：网页终端走的是 Flask 开发服务器的线程（SSE 长连接各自占一个线程），控制台只给个位数管理员用，够用；Cloudflare Tunnel 对 SSE 会保持长连接，15 秒心跳避免 100 秒超时。
 
 数据流：
 
@@ -256,7 +271,7 @@ SQLite 数据库、日志、虚拟环境和临时附件不属于源代码，不�
 ```bash
 python -m py_compile *.py
 python -m unittest discover
-python -m unittest test_web_admin test_ddns test_message_assembler
+python -m unittest test_web_admin test_web_terminal test_ddns test_message_assembler
 git diff --check
 service zhixiaoshenghuo-aichat status
 service cloudflared status

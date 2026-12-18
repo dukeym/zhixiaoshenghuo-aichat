@@ -16,17 +16,20 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock, Thread
 
-from flask import Flask, jsonify, request, send_file, session
+from flask import Flask, Response, jsonify, request, send_file, send_from_directory, session, stream_with_context
 
 import chat_accounts
 import config
 import runtime_switches
 import web_auth
+import web_terminal
 from database import Database
 
 
 LOG_PATH = Path("bot.log")
 PAGE_PATH = Path(__file__).with_name("web_admin.html")
+TERMINAL_ASSET_DIR = Path(__file__).with_name("web_terminal")
+TERMINAL_ASSETS = {"xterm.min.js", "xterm.min.css", "addon-fit.min.js"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 CHAT_PROVIDERS = {
@@ -82,9 +85,10 @@ GUEST_BLOCKED_PATHS = {
 UNBOUND_ACCOUNT = {"id": "", "name": "未绑定班牌", "role": "访客账号"}
 
 
-def create_app(service=None, database=None, username=None, password=None) -> Flask:
+def create_app(service=None, database=None, username=None, password=None, terminal_manager=None) -> Flask:
     """构建 Flask 应用。service 为 None 时表示没有跟随 bot 进程启动。"""
     app = Flask(__name__)
+    terminal_manager = terminal_manager or web_terminal.TerminalManager()
     db = database or Database()
     runtime_switches.setup(db)
 
@@ -195,7 +199,7 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
                 return jsonify({"ok": False, "error": "缺少 X-Web-Client 头"}), 403
         if not admin_password:
             return None
-        if request.path in PUBLIC_PATHS:
+        if request.path in PUBLIC_PATHS or request.path.startswith("/assets/terminal/"):
             return None
         record = users.get(session.get("user") or "")
         if record:
@@ -404,6 +408,103 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
     @app.get("/")
     def index():
         return send_file(PAGE_PATH, mimetype="text/html")
+
+
+    @app.get("/assets/terminal/<path:filename>")
+    def terminal_asset(filename):
+        if filename not in TERMINAL_ASSETS:
+            return jsonify({"ok": False, "error": "资源不存在"}), 404
+        return send_from_directory(TERMINAL_ASSET_DIR, filename)
+
+    def terminal_allowed() -> bool:
+        # 没设密码时只监听回环地址（见 start()），本机等同于管理员；
+        # 设置了密码时只有管理员角色能用，访客（如 jbx）一律拒绝。
+        return (not admin_password) or is_admin()
+
+    def terminal_denied():
+        return jsonify({"ok": False, "error": "只有管理员可以使用网页终端"}), 403
+
+    @app.post("/api/ssh/session")
+    def ssh_session_create():
+        if not terminal_allowed():
+            return terminal_denied()
+        payload = request.get_json(silent=True) or {}
+        try:
+            cols = int(payload.get("cols", 100))
+            rows = int(payload.get("rows", 30))
+        except (TypeError, ValueError):
+            cols, rows = 100, 30
+        try:
+            term = terminal_manager.create(cols=cols, rows=rows)
+        except RuntimeError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 409
+        except Exception as exc:
+            logging.getLogger("web_admin").exception("创建网页终端会话失败")
+            return jsonify({"ok": False, "error": f"创建终端失败：{exc}"}), 500
+        return jsonify({"ok": True, "id": term.id, "shell": term.shell, "cwd": term.cwd})
+
+    @app.post("/api/ssh/input")
+    def ssh_session_input():
+        if not terminal_allowed():
+            return terminal_denied()
+        payload = request.get_json(silent=True) or {}
+        term = terminal_manager.get(str(payload.get("id", "")))
+        if term is None or term.closed:
+            return jsonify({"ok": False, "error": "终端会话不存在或已结束"}), 404
+        data = payload.get("data", "")
+        if not isinstance(data, str):
+            return jsonify({"ok": False, "error": "输入格式不对"}), 400
+        try:
+            term.write(data)
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 410
+        return jsonify({"ok": True})
+
+    @app.post("/api/ssh/resize")
+    def ssh_session_resize():
+        if not terminal_allowed():
+            return terminal_denied()
+        payload = request.get_json(silent=True) or {}
+        term = terminal_manager.get(str(payload.get("id", "")))
+        if term is None or term.closed:
+            return jsonify({"ok": False, "error": "终端会话不存在或已结束"}), 404
+        try:
+            term.resize(int(payload.get("cols", 100)), int(payload.get("rows", 30)))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "窗口尺寸不对"}), 400
+        return jsonify({"ok": True})
+
+    @app.post("/api/ssh/close")
+    def ssh_session_close():
+        if not terminal_allowed():
+            return terminal_denied()
+        payload = request.get_json(silent=True) or {}
+        terminal_manager.close(str(payload.get("id", "")), "已手动断开")
+        return jsonify({"ok": True})
+
+    @app.get("/api/ssh/stream")
+    def ssh_session_stream():
+        if not terminal_allowed():
+            return terminal_denied()
+        session_id = request.args.get("id", "")
+        term = terminal_manager.get(session_id)
+        if term is None:
+            return jsonify({"ok": False, "error": "终端会话不存在或已结束"}), 404
+        try:
+            offset = int(request.headers.get("Last-Event-ID") or request.args.get("offset") or 0)
+        except (TypeError, ValueError):
+            offset = 0
+        headers = {
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        }
+        return Response(
+            stream_with_context(term.iter_sse(offset)),
+            mimetype="text/event-stream",
+            headers=headers,
+        )
 
     @app.get("/api/status")
     def status():
