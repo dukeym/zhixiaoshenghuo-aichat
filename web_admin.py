@@ -85,8 +85,8 @@ def create_app(service=None, database=None, username=None, password=None) -> Fla
         return [
             {
                 "id": DEFAULT_ACCOUNT,
-                "name": admin_user,
-                "role": "主账号",
+                "name": config.WEB_ACCOUNT_NAME or admin_user,
+                "role": "家长账号",
             }
         ]
 

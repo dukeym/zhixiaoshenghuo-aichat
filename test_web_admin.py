@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import config
 import runtime_switches
 import web_admin
 from database import Database
@@ -113,6 +114,9 @@ class WebAdminTest(unittest.TestCase):
         # 新布局：侧边栏 + 顶部账号栏 + 多视图
         self.assertIn('class="sidebar"', body)
         self.assertIn('id="account-toggle"', body)
+        self.assertIn('class="side-bottom"', body)
+        # 顶栏不再有 logo 图标，功能都在侧边栏
+        self.assertNotIn('class="logo"', body)
         self.assertIn('data-view="overview"', body)
         self.assertIn('data-view="log"', body)
 
@@ -123,7 +127,8 @@ class WebAdminTest(unittest.TestCase):
         self.assertEqual(data["current"], "default")
         self.assertEqual(len(data["accounts"]), 1)
         self.assertTrue(data["accounts"][0]["current"])
-        self.assertEqual(data["accounts"][0]["name"], USER)
+        self.assertEqual(data["accounts"][0]["name"], config.WEB_ACCOUNT_NAME)
+        self.assertIn("家长", data["accounts"][0]["role"])
 
     def test_select_unknown_account_rejected(self):
         self.login()

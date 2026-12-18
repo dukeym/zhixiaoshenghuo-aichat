@@ -44,27 +44,21 @@
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--line);
   }
-  .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
-  .brand .logo {
-    width: 26px; height: 26px;
-    display: grid; place-items: center;
-    border-radius: 8px;
-    background: linear-gradient(135deg, #4f8cff, #7a5cff);
-    color: #fff;
-    font-size: 14px;
-    font-weight: 700;
-  }
-  .brand .name { font-size: 15px; font-weight: 600; letter-spacing: .2px; white-space: nowrap; }
+  .brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+  .brand .name { font-size: 15.5px; font-weight: 600; letter-spacing: .3px; white-space: nowrap; }
+  .brand .sub { color: var(--muted); font-size: 12px; }
   .topbar-right { display: flex; align-items: center; gap: 12px; }
-  .status { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  .side-meta { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; padding: 0 2px; }
+  .side-meta.faint { font-size: 11.5px; opacity: .8; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
   .dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(52, 211, 153, .15); }
   .dot.off { background: var(--bad); }
 
   .account { position: relative; }
   .account-btn {
-    display: flex; align-items: center; gap: 9px;
-    padding: 5px 11px 5px 7px;
+    display: flex; align-items: center; gap: 8px;
+    width: 100%;
+    padding: 9px 11px;
     border-radius: 10px;
     border: 1px solid var(--line);
     background: var(--panel);
@@ -74,25 +68,15 @@
     transition: border-color .16s, background .16s;
   }
   .account-btn:hover { border-color: #3a4152; }
-  .avatar {
-    width: 26px; height: 26px;
-    border-radius: 8px;
-    display: grid; place-items: center;
-    background: rgba(79, 140, 255, .18);
-    color: #a8c6ff;
-    font-size: 12.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-  }
-  .account-text { display: flex; flex-direction: column; line-height: 1.15; text-align: left; }
-  .account-text b { font-size: 13.5px; font-weight: 600; }
+  .account-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; text-align: left; }
+  .account-text b { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .account-text small { color: var(--muted); font-size: 11px; }
-  .caret { color: var(--muted); font-size: 10px; }
+  .caret { color: var(--muted); font-size: 9px; }
   .account-menu {
     position: absolute;
+    left: 0;
     right: 0;
-    top: calc(100% + 8px);
-    min-width: 232px;
+    bottom: calc(100% + 8px);
     padding: 6px;
     border-radius: 12px;
     border: 1px solid var(--line);
@@ -164,17 +148,17 @@
   .nav-item.active { background: rgba(79, 140, 255, .14); color: #cfe0ff; }
   .nav-item.active svg { opacity: 1; }
   .nav-sep { height: 1px; background: var(--line); margin: 8px 6px; }
-  .sidebar-foot {
+  .nav { display: flex; flex-direction: column; gap: 4px; }
+  .side-bottom {
     margin-top: auto;
-    padding: 10px 11px;
-    border-radius: 9px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    color: var(--muted);
-    font-size: 11.5px;
-    line-height: 1.6;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
   }
-  .sidebar-foot b { color: var(--text); font-weight: 600; }
+  .side-logout { width: 100%; padding: 7px 12px; }
+  .side-meta b { color: var(--text); font-weight: 600; }
 
   .content { flex: 1; min-width: 0; padding: 20px 22px 56px; max-width: 1040px; }
   .view { display: none; }
@@ -341,46 +325,38 @@
       border-right: 0; border-bottom: 1px solid var(--line);
       overflow-x: auto; overflow-y: hidden;
     }
-    .sidebar-foot, .nav-sep { display: none; }
+    .sidebar { flex-wrap: wrap; }
+    .nav-sep { display: none; }
+    .nav { flex-direction: row; overflow-x: auto; }
     .nav-item { white-space: nowrap; font-size: 13.5px; padding: 7px 10px; }
+    .side-bottom {
+      flex-direction: row;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-top: 0;
+      padding-top: 8px;
+      width: 100%;
+    }
+    .side-meta.faint { display: none; }
+    .account { margin-left: auto; }
+    .account-btn { width: auto; padding: 6px 10px; }
+    .account-menu { left: auto; right: 0; width: 244px; }
+    .side-logout { width: auto; }
     .content { padding: 14px 12px 48px; }
-    .account-text { display: none; }
-    .status { display: none; }
   }
 </style>
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
-    <span class="logo">班</span>
     <span class="name">班牌助手控制台</span>
-  </div>
-  <div class="topbar-right">
-    <div class="status">
-      <span id="dot" class="dot"></span>
-      <span id="clock">连接中…</span>
-    </div>
-    <div class="account">
-      <button class="account-btn" id="account-toggle" aria-haspopup="true" aria-expanded="false">
-        <span class="avatar" id="account-avatar">A</span>
-        <span class="account-text">
-          <b id="account-name">加载中</b>
-          <small id="account-role">—</small>
-        </span>
-        <span class="caret">▼</span>
-      </button>
-      <div class="account-menu" id="account-menu">
-        <div class="menu-label">切换账号</div>
-        <div id="account-items"><div class="empty">加载中…</div></div>
-        <div class="menu-foot">多账号功能已预留：新增账号后这里会出现可切换的列表。</div>
-      </div>
-    </div>
-    <button class="ghost" id="logout">退出</button>
+    <span class="sub">智校生活 · AI 助手</span>
   </div>
 </header>
 
 <div class="shell">
   <aside class="sidebar">
+    <nav class="nav">
     <a class="nav-item" data-view="overview" href="#/overview">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
       概览
@@ -410,10 +386,31 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></svg>
       账号
     </a>
-    <div class="sidebar-foot" id="sidebar-foot">
-      <div>状态 <b id="foot-live">—</b></div>
-      <div>轮询 <b id="foot-poll">—</b></div>
-      <div>PID <b id="foot-pid">—</b></div>
+    </nav>
+
+    <div class="side-bottom">
+      <div class="side-meta">
+        <span id="dot" class="dot"></span>
+        <span id="clock">连接中…</span>
+      </div>
+      <div class="side-meta faint">轮询 <b id="foot-poll">—</b> · PID <b id="foot-pid">—</b></div>
+
+      <div class="account">
+        <button class="account-btn" id="account-toggle" aria-haspopup="true" aria-expanded="false">
+          <span class="account-text">
+            <b id="account-name">加载中</b>
+            <small id="account-role">—</small>
+          </span>
+          <span class="caret">▲</span>
+        </button>
+        <div class="account-menu" id="account-menu">
+          <div class="menu-label">切换班牌账号</div>
+          <div id="account-items"><div class="empty">加载中…</div></div>
+          <div class="menu-foot">一个控制台可以绑定多位家长的班牌，新增账号后在这里切换。</div>
+        </div>
+      </div>
+
+      <button class="ghost side-logout" id="logout">退出登录</button>
     </div>
   </aside>
 
@@ -525,10 +522,11 @@
         </div>
         <div class="row">
           <div class="text">
-            <div class="title">多账号（预留）</div>
+            <div class="title">多班牌账号（预留）</div>
             <div class="desc">
-              页面已按多账号结构做好：顶部账号栏 + <code>/api/accounts</code> 接口。
-              目前只返回配置里的主账号，后续在数据库加账号表后即可直接切换，前端无需改动。
+              一个控制台可以绑定多位家长的班牌：账号列表来自 <code>/api/accounts</code>，
+              切换后写入 session。目前只返回 <code>WEB_ACCOUNT_NAME</code> 这一个账号，
+              后续在数据库加账号表并把班牌数据按账号分区即可，页面无需改动。
             </div>
           </div>
         </div>
@@ -712,11 +710,9 @@ function renderAccountBar(currentId) {
   if (current) {
     $("account-name").textContent = current.name;
     $("account-role").textContent = current.role;
-    $("account-avatar").textContent = (current.name || "A").slice(0, 1);
   }
   $("account-items").innerHTML = state.accounts.map((item) => `
     <button class="acc" data-account="${esc(item.id)}">
-      <span class="avatar">${esc((item.name || "A").slice(0, 1))}</span>
       <span class="grow">
         <span class="title">${esc(item.name)}</span>
         <span class="sub">${esc(item.role)}</span>
@@ -771,7 +767,6 @@ async function loadStatus() {
     if (current.name) {
       $("account-name").textContent = current.name;
       $("account-role").textContent = current.role || "";
-      $("account-avatar").textContent = String(current.name).slice(0, 1);
     }
   } catch (err) {
     $("dot").className = "dot off";
@@ -853,7 +848,6 @@ function renderSearch(data) {
 }
 
 function renderSidebarFoot(data) {
-  $("foot-live").textContent = data.live ? "运行中" : "仅控制台";
   $("foot-poll").textContent = data.poll.interval + "s / " + data.poll.fast_interval + "s";
   $("foot-pid").textContent = data.pid;
 }

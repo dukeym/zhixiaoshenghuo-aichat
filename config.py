@@ -149,6 +149,8 @@ MESSAGE_SEGMENT_MAX_CHARS = int(os.getenv("MESSAGE_SEGMENT_MAX_CHARS", "2000"))
 WEB_ADMIN_USER = os.getenv("WEB_ADMIN_USER", "admin")
 WEB_ADMIN_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "")
 WEB_ADMIN_SECRET = os.getenv("WEB_ADMIN_SECRET", "")
+# 控制台当前绑定的班牌账号显示名（一个家长一块班牌，控件里靠它区分）
+WEB_ACCOUNT_NAME = os.getenv("WEB_ACCOUNT_NAME", "杜酉莫家长")
 
 WEATHER_LOCATION = os.getenv("WEATHER_LOCATION", "邯郸")
 WEATHER_TIMEOUT = float(os.getenv("WEATHER_TIMEOUT", "8"))

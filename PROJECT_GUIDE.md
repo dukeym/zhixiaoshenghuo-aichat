@@ -156,10 +156,14 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 页面是单文件 `web_admin.html`，纯原生 JS，无构建步骤。布局分三层：
 
 ```text
-顶部账号栏（sticky）：logo / 服务状态 / 账号选择器 / 退出
-├─ 左侧边栏（216px）：概览、功能开关、聊天模型、搜索模型、消息记录、运行日志、账号
+顶部栏（sticky，56px）：只有标题「班牌助手控制台 · 智校生活 AI 助手」，不放图标和按钮
+├─ 左侧边栏（216px）
+│    ├─ 导航：概览、功能开关、聊天模型、搜索模型、消息记录、运行日志、账号
+│    └─ 底部：服务状态点+时间、轮询/PID、班牌账号切换、退出登录
 └─ 内容区：只渲染当前视图（#/overview、#/switches …），hash 路由切换
 ```
+
+所有功能入口都在侧边栏，顶栏保持干净（2026-12 去掉了渐变方块 logo，反馈"有点廉价"）。
 
 - 概览：8 张状态卡（服务、轮询、消息总数、今日、当前模型、开关数、最后一条、PID）+ 常用开关（`ai_send`/`search`/`pet`）+ 最近 5 条消息。
 - 消息/日志视图各自有下拉（15/30/50 条、80/200/500 行）和刷新按钮，只在切到该视图时轮询，省请求。
@@ -169,13 +173,15 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 
 前端已按多账号做好：顶部账号栏读 `/api/accounts`，选中后调 `/api/accounts/select` 写进 session。
 
-后端 `create_app()` 里的 `account_list()` 现在只返回一个主账号：
+后端 `create_app()` 里的 `account_list()` 现在只返回一个账号，显示名取 `WEB_ACCOUNT_NAME`：
 
 ```python
-[{"id": "default", "name": admin_user, "role": "主账号"}]
+[{"id": "default", "name": config.WEB_ACCOUNT_NAME, "role": "家长账号"}]
 ```
 
-以后要做真多账号，只改这个函数（改成读 `web_accounts` 表：`id / name / role / password_hash`）并把登录校验从单一 `WEB_ADMIN_PASSWORD` 换成按账号查 hash，页面不用动。`/api/status` 里已经带上 `account` 字段，业务数据按账号分区时再给 `messages` 表加 `account_id` 即可。
+`WEB_ACCOUNT_NAME` 默认 `杜酉莫家长`（一个家长绑定一块班牌）。改显示名不用重启数据库，改 `.env` 后重启服务即可。
+
+以后要做真多账号（一个控制台管多块班牌），只改这个函数（改成读 `web_accounts` 表：`id / name / role / password_hash / board_id`）并把登录校验从单一 `WEB_ADMIN_PASSWORD` 换成按账号查 hash，页面不用动。`/api/status` 里已经带上 `account` 字段，业务数据按账号分区时再给 `messages` 表加 `account_id` 即可。
 
 数据流：
 
