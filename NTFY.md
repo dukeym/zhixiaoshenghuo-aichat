@@ -93,3 +93,10 @@ service zhixiaoshenghuo-aichat restart
 - 手机打不开：先 `curl https://ntfy.dukeym.sryze.cc/v1/health`，看 Cloudflare 通不通；再 `service ntfy status`。
 - 能发不能收：看 `grep ntfy /var/log/zhixiaoshenghuo-aichat.log`，正常应有 `ntfy WebSocket 已连接：主题`；出现 `断开…稍后重连` 会自动回退到 `/json` 长连接。
 - 消息重复：`message_bridge` 按消息 id 去重，重复出现说明缓存被清过，属正常兜底。
+- 公网 530 / 502（ntfy 进程健康、域名却打不开）：先数隧道实例。`/proc` 受限时用
+  ```sh
+  for p in /proc/[0-9]*; do a0=$(tr '\0' '\n' < $p/cmdline 2>/dev/null | head -1); [ "$a0" = /usr/bin/cloudflared ] && echo $p; done
+  ```
+  多于 1 个就是多实例抢同一条 tunnel（典型：老 `/usr/local/sbin/cloudflared-supervisor` 的 `while :` 守护 + 新 init.d 并存）。处理：杀掉多余实例 → `service cloudflared restart` → 只留一个。老守护脚本已改名 `cloudflared-supervisor.disabled`，不会再拉起。
+- 服务器重启后域名全挂：查开机自启链接 `ls /etc/rc2.d | grep cloudflared`，没有就 `update-rc.d cloudflared defaults`（注意 systemctl 是 stub，会报 unit 不存在，忽略）。
+- 服务器自身 `curl` 测公网域名偶发 000/502 不代表服务挂了：这台机器出网被路由器透明代理接管（trace 显示的出口 IP 是海外 IPv6 且每次不同），抖动来自代理。判断服务好坏以外部网络访问为准。
