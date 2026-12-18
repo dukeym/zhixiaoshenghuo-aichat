@@ -86,7 +86,7 @@ python terminal_chat.py
 
 模块帮助：`/task help`、`/weather help`、`/nba help`、`/m help`、`/mset help`、`/search help`、`/price help`、`/model help`、`/stats help`。
 
-`/switch chat` 和 `/switch search` 可以查看当前选择；`/model` 同时显示聊天模型和搜索模型。Kimi 聊天使用 `MOONSHOT_API_KEY`，Kimi 搜索使用同一个 Key；Basic 和 Pro 分别对应 Kimi 的两个搜索接口。
+`/switch chat` 和 `/switch search` 可以查看当前选择；`/model` 同时显示聊天模型和搜索模型。Kimi 聊天使用 `MOONSHOT_API_KEY`，Kimi 搜索使用同一个 Key；Basic 和 Pro 分别对应 Kimi 的两个搜索接口。Kimi 聊天模型由 `KIMI_MODEL` 决定，默认 `kimi-k3`（`kimi-k3.1-pro` 是推理模型，慢且容易限流；`moonshot-v1-8k` 已下架）。
 
 ## 分段发送（长消息续行）
 

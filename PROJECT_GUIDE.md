@@ -79,7 +79,7 @@ https://api.moonshot.cn/v1/tools/search_pro
 
 ```env
 MOONSHOT_API_KEY=...
-KIMI_MODEL=kimi-k3.1-pro
+KIMI_MODEL=kimi-k3
 ```
 
 Kimi Key 只放在本机 `.env`，不能写入代码、README 或 Git。搜索默认使用 Kimi Basic，运行期间可用 `/switch search kimi_basic` 或 `/switch search kimi_pro` 切换；选择会保存到 SQLite 设置中，重启后恢复。
@@ -292,7 +292,9 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 - Cloudflare 502：Tunnel 在线但 `bot.py` 没监听 8080，检查聊天助手服务和本地 curl。
 - 证书错误：检查 Cloudflare zone 是否 Active、Universal SSL 和橙色代理状态。
 - 103：班牌授权、Cookie 或登录信息失效。
-- Kimi 切换失败：检查 `.env` 是否有 `MOONSHOT_API_KEY`，重启服务后再试。
+- Kimi 切换失败：检查 `.env` 里的 `MOONSHOT_API_KEY` 和 `KIMI_MODEL`。模型名要对得上 Moonshot 现在在售的（`GET /v1/models` 可查，2026-12 只有 `kimi-k3`、`kimi-k3.1-pro`）；`moonshot-v1-8k` 已下架，填它会报 model not found。
+- Kimi 回复为空：k3 系列是推理模型，先花 token 思考再出正文，`max_tokens` 给小了（比如 60）会 `finish_reason=length` 且 `content` 为空。代码已对 kimi 固定 `max_tokens=2048`，改小会重现。
+- Kimi 429：`kimi-k3.1-pro` 对普通账号限流较严，`.env` 改回 `kimi-k3` 即可；报错信息里已经会提示"被限流或额度用尽"。
 - 搜索无结果：检查搜索开关、Key、搜索服务选择和日志中的 API 错误。
 
 ## 11. 新功能开发规范

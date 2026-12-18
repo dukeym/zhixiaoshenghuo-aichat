@@ -26,7 +26,8 @@ class DeepSeekAPI:
             "kimi": OpenAI(
                 api_key=config.MOONSHOT_API_KEY or "missing-moonshot-key",
                 base_url="https://api.moonshot.cn/v1",
-                timeout=30.0,
+                # Kimi 新模型（k3 系列）是推理模型，先出思维链再出正文，慢一些
+                timeout=45.0,
                 max_retries=0,
             ),
         }
@@ -59,6 +60,12 @@ class DeepSeekAPI:
 
     def _temperature(self, default: float) -> float:
         return 1.0 if self.provider == "kimi" else default
+
+    def _extra_args(self) -> dict:
+        """Kimi 的推理模型会先花 token 思考，必须给足预算，否则正文为空。"""
+        if self.provider == "kimi":
+            return {"max_tokens": 2048}
+        return {}
 
     @staticmethod
     def _clean_reply(content: str) -> str:
@@ -107,10 +114,11 @@ class DeepSeekAPI:
                 messages=messages,
                 stream=False,
                 temperature=self._temperature(0.7),
+                **self._extra_args(),
             )
         except Exception as exc:
             raise RuntimeError(
-                f"{self.provider} 请求失败: {exc}"
+                self._explain_error(exc)
             ) from exc
 
         content = self._clean_reply(response.choices[0].message.content or "")
@@ -133,6 +141,7 @@ class DeepSeekAPI:
                 messages=retry_messages,
                 stream=False,
                 temperature=self._temperature(0.7),
+                **self._extra_args(),
             )
             content = self._clean_reply(
                 retry_response.choices[0].message.content or ""
@@ -144,6 +153,27 @@ class DeepSeekAPI:
             )
 
         return content
+
+    def _explain_error(self, exc: Exception) -> str:
+        """把常见上游报错翻成人能看懂的一句话。"""
+        text = str(exc)
+        model = self._model()
+        if "invalid temperature" in text:
+            return (
+                f"{self.provider} 请求失败: 模型 {model} 只接受 temperature=1，"
+                "已按该限制发送，请检查是否被代理改写"
+            )
+        if "429" in text or "rate limit" in text.lower():
+            return (
+                f"{self.provider} 请求失败: 模型 {model} 被限流或额度用尽"
+                "（429），过一会儿再试或换个模型"
+            )
+        if "model" in text and ("not found" in text or "does not exist" in text):
+            return (
+                f"{self.provider} 请求失败: 模型 {model} 不存在，"
+                "检查 KIMI_MODEL 配置（目前可用 kimi-k3）"
+            )
+        return f"{self.provider} 请求失败: {exc}"
 
     def _legacy_chat_removed(self):
         """保留类结构兼容性；实际请求逻辑见 chat。"""
