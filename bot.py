@@ -1,5 +1,8 @@
+import fcntl
+import os
 import time
 from datetime import datetime
+from pathlib import Path
 
 import config
 import runtime_switches
@@ -183,7 +186,36 @@ def poll_account(poller, ai, ai_send: bool, relay=None):
             logger.exception("[%s] 处理消息失败: %s", processor.account_name, exc)
 
 
+LOCK_PATH = Path(__file__).with_name("bot.lock")
+
+
+def acquire_single_instance_lock():
+    """保证同时只有一个 bot 在跑。
+
+    重复启动会两个进程同时轮询同一个班牌，学生收到两条一样的回复，
+    端口还会撞 Address already in use。这里用文件锁兜住：拿不到就返回 None。
+    """
+    handle = open(LOCK_PATH, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    handle.write(str(os.getpid()))
+    handle.flush()
+    return handle
+
+
 def main():
+    lock = acquire_single_instance_lock()
+    if lock is None:
+        logger.error(
+            "检测到已有 bot 实例在运行（锁文件 %s），本次启动退出，避免重复轮询", LOCK_PATH
+        )
+        # 退慢一点，免得 supervisor 每 5 秒重启一次刷日志
+        time.sleep(30)
+        return
+
     db = Database()
     pollers = build_pollers(db)
     if not pollers:

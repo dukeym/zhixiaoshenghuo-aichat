@@ -29,9 +29,9 @@ import time
 
 logger = logging.getLogger("web_terminal")
 
-MAX_SESSIONS = 4
-IDLE_TIMEOUT = 4 * 3600  # 4 小时无输入自动结束
-HISTORY_LIMIT = 256 * 1024  # 断线重连时最多回放最近 256KB 输出
+MAX_SESSIONS = 2
+IDLE_TIMEOUT = 30 * 60  # 30 分钟无输入自动结束（手机内存紧，别让 shell 常驻）
+HISTORY_LIMIT = 128 * 1024  # 断线重连时最多回放最近 128KB 输出
 KEEPALIVE_SECONDS = 15
 DISCONNECT_GRACE = 90  # 浏览器断开 SSE 后保留 90 秒等自动重连，超时自动清理
 MAX_INPUT_BYTES = 64 * 1024

@@ -33,3 +33,11 @@ pyvenv.cfg
 
 # 本地准备中的方案文档，不提交
 PLAN_BOARD_CHAT.md
+
+# 运行时文件
+bot.lock
+bot.log
+chat_bot.db
+chat_bot.db-journal
+chat_bot.db-wal
+chat_bot.db-shm

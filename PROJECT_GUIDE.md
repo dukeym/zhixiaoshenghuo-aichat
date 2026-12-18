@@ -234,7 +234,7 @@ Cookie 自动刷新（`chat_api.py`）：抓包里的登录接口 `POST /main/di
 - `POST /api/ssh/session` 新建会话（带首次 cols/rows）；最多同时 4 个会话，重复新建要在前端先断开旧会话。
 - `POST /api/ssh/input` 写入按键/粘贴内容（单次 ≤64KB）；`POST /api/ssh/resize` 同步窗口大小（TIOCSWINSZ）。
 - `GET /api/ssh/stream?id=...` 是 SSE 输出流：每块输出 base64 后通过 `id:` 标记字节偏移，断线重连带 `Last-Event-ID`/`offset` 可续传最近 256KB；每 15 秒发 `: ping` 心跳，最后一个 `event: closed` 表示 shell 退出。
-- `POST /api/ssh/close` 手动结束会话，杀整个进程组；4 小时无输入自动结束；浏览器刷新或关页导致 SSE 断开超过 90 秒也会自动清理，刷新顶到会话上限时优先回收已断开的旧会话。
+- `POST /api/ssh/close` 手动结束会话，杀整个进程组；30 分钟无输入自动结束（最多 2 个会话）；浏览器刷新或关页导致 SSE 断开超过 90 秒也会自动清理，刷新顶到会话上限时优先回收已断开的旧会话。
 - 权限：所有 `/api/ssh/*` 在路由里再校验管理员身份，访客（`jbx`）一律 403；`/assets/terminal/*` 只放行三个白名单静态文件。前端把连续按键合并成 18ms 小批量、串行发送，避免多个 POST 乱序；输入、断开、切换会话都不会阻塞。
 
 注意：网页终端走的是 Flask 开发服务器的线程（SSE 长连接各自占一个线程），控制台只给个位数管理员用，够用；Cloudflare Tunnel 对 SSE 会保持长连接，15 秒心跳避免 100 秒超时。
