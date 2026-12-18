@@ -42,7 +42,7 @@ python terminal_chat.py
 
 `web_search.py`：Kimi Basic、Kimi Pro 联网搜索兼容逻辑。
 
-`nba.py`：独立 NBA 模块，数据来自 TheSportsDB 公开接口（ESPN、RapidAPI 依次兜底），不经过 AI；详见 [NBA.md](NBA.md)。
+`nba.py`：独立 NBA 模块，数据来自 ESPN `site.web.api` 记分牌（TheSportsDB、RapidAPI 依次兜底），不经过 AI；详见 [NBA.md](NBA.md)。
 
 `pet.py`：电子宠物和任务数据。
 
@@ -77,6 +77,7 @@ python terminal_chat.py
 /search 内容
 /price 内容
 /nba
+/nba today
 /nba date 1126
 /nba team Lakers
 /pet
@@ -195,6 +196,6 @@ python -m unittest discover
 git diff --check
 ```
 
-修改真实发送功能时，优先使用终端模式或关闭 `AI_SEND_ENABLED` 测试。103 错误检查登录信息；模型编码错误检查 `deepseek_api.py`；ntfy 问题检查主题和 HTTPS；Webhook 问题检查 bot、端口、Tunnel 和 secret；NBA 问题先看 TheSportsDB 是否可达（被墙就换 key 或加代理），再看 ESPN 是否 403、RapidAPI 额度是否用尽；控制台打不开检查 `WEB_ADMIN_*` 和 8081 端口占用。
+修改真实发送功能时，优先使用终端模式或关闭 `AI_SEND_ENABLED` 测试。103 错误检查登录信息；模型编码错误检查 `deepseek_api.py`；ntfy 问题检查主题和 HTTPS；Webhook 问题检查 bot、端口、Tunnel 和 secret；NBA 问题先确认走的是 `site.web.api.espn.com`（`site.api` 会被 403），再看 TheSportsDB 和 RapidAPI 额度；控制台打不开检查 `WEB_ADMIN_*` 和 8081 端口占用。
 
 接手时建议先读本文件，再读 `config.py`、`ai_service.py`、`bot.py` 和对应功能模块。新增命令时同时更新命令表、模块帮助和测试。

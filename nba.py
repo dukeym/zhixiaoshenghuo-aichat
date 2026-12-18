@@ -1,7 +1,10 @@
 """NBA 查询模块。
 
-数据源按顺序尝试：TheSportsDB（免费公开测试 key，国内可直连）→ ESPN 公开记分牌
-→ RapidAPI。三个源都不可达时才提示"暂时无法连接"。
+主数据源是 ESPN 公开记分牌（用 site.web.api 这个主机，另一个 site.api
+从国内访问会被 Akamai 拦成 403）。TheSportsDB、RapidAPI 依次兜底。
+
+TheSportsDB 免费 key 现在每次只返回 1 场比赛，已经不能当主源，只在 ESPN
+不可达时用来给个大概结果。
 
 各源返回的数据先整理成统一结构（status / competitions / competitors），
 格式化只写一次，换源不用改展示层。
@@ -16,11 +19,16 @@ import config
 
 
 class NBAService:
+    # site.web.api 可直连；site.api 被 Akamai 拦，先试前者
+    ESPN_URLS = (
+        "https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+        "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+    )
     TSDB_BASE = "https://www.thesportsdb.com/api/v1/json"
     TSDB_LEAGUE = "4387"  # TheSportsDB 里的 NBA 联赛 ID
-    ESPN_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
     BASE_URL = "https://nba-api-free-data.p.rapidapi.com"
-    LOOKBACK_DAYS = 30
+    LOOKBACK_DAYS = 14
+    LATEST_LOOKBACK = 8
     CACHE_TTL = 600
 
     TEAM_NAMES = {
@@ -60,7 +68,7 @@ class NBAService:
         "Utah Jazz": "UTA", "Washington Wizards": "WAS",
     }
 
-    _cache: dict[str, tuple[float, list]] = {}
+    _cache: dict[str, tuple[float, object]] = {}
 
     def __init__(self):
         self.session = requests.Session()
@@ -80,25 +88,15 @@ class NBAService:
         action = parts[0].lower()
         if action in {"help", "帮助"}:
             return self.help()
+        if action in {"today", "今天"}:
+            return self.today_result()
         if action in {"date", "日期"}:
             if len(parts) != 2:
                 return "用法：/nba date 1126（按美国日期查询）"
             target = self._parse_date(parts[1])
             if not target:
                 return "日期格式错误，用法：/nba date 1126 或 /nba date 20261126"
-            events = self._events(target)
-            if events is None:
-                return "NBA 接口暂时无法连接，请稍后重试。"
-            if not events:
-                # 免费源按天查只覆盖部分联赛，再从最近的比赛列表里碰一次
-                events = [event for event in (self._tsdb_recent() or [])
-                          if self._event_day(event) == target]
-            if not events:
-                return (
-                    f"美国时间 {target.isoformat()} 没有查到 NBA 比赛。\n"
-                    "免费数据源只提供最近的比赛列表，想看得分可以发 /nba 或 /nba team 球队名。"
-                )
-            return self._format_events(target, events)
+            return self._date_result(target)
         if action in {"team", "球队"}:
             if len(parts) != 2 or not parts[1].strip():
                 return "用法：/nba team Lakers（英文名、缩写或中文名都可以，如 lakers、lal、湖人）"
@@ -109,47 +107,86 @@ class NBAService:
     def help():
         return (
             "NBA 命令：\n"
-            "/nba：查询最近一次有最终比分的比赛\n"
+            "/nba：最近一次打完的比赛（当天全部场次）\n"
+            "/nba today：今天（美国时间）的赛程和比分\n"
             "/nba date 1126：按美国日期查询 11 月 26 日全部比赛\n"
-            "/nba date 20261126：按完整日期查询\n"
             "/nba team 湖人：查询某队最近的比赛（也支持 lakers、lal）\n"
             "/nba help：查看帮助"
         )
 
+    @staticmethod
+    def _us_today():
+        return (datetime.utcnow() - timedelta(hours=5)).date()
+
     def latest_result(self):
-        today = date.today()
-        events = self._events_since(today - timedelta(days=self.LOOKBACK_DAYS), today)
+        """从美国今天往前找，返回最近一个"打完"的比赛日的全部场次。"""
+        today = self._us_today()
+        reachable = False
+        for offset in range(self.LATEST_LOOKBACK):
+            day = today - timedelta(days=offset)
+            events = self._day_events(day)
+            if events is None:
+                continue
+            reachable = True
+            finished = [event for event in events if self._completed(event)]
+            if finished:
+                return self._format_events(day, finished, "最近一次有最终比分")
+        fallback = self._latest_from_tsdb()
+        if fallback:
+            return fallback
+        if not reachable:
+            return "NBA 接口暂时无法连接，请稍后重试。"
+        return f"最近 {self.LATEST_LOOKBACK} 天没有找到已结束的 NBA 比赛。"
+
+    def today_result(self):
+        day = self._us_today()
+        events = self._day_events(day)
         if events is None:
             return "NBA 接口暂时无法连接，请稍后重试。"
-        completed = [event for event in events if self._completed(event)]
-        if not completed:
-            return f"最近 {self.LOOKBACK_DAYS} 天没有找到已结束的 NBA 比赛。"
-        latest = max(self._event_day(event) for event in completed)
-        day_events = [event for event in completed if self._event_day(event) == latest]
-        day_events.sort(key=lambda event: event.get("date", ""))
-        return self._format_events(latest, day_events, "最近一次有最终比分")
+        if not events:
+            return f"美国时间 {day.isoformat()} 没有 NBA 比赛。"
+        return self._format_events(day, events, "今天")
+
+    def _date_result(self, target):
+        events = self._day_events(target)
+        if events is None:
+            return "NBA 接口暂时无法连接，请稍后重试。"
+        if not events:
+            events = [event for event in (self._tsdb_recent() or [])
+                      if self._event_day(event) == target]
+        if not events:
+            return f"美国时间 {target.isoformat()} 没有查到 NBA 比赛。"
+        return self._format_events(target, events)
 
     def _team_result(self, keyword):
         keyword = keyword.lower()
-        today = date.today()
-        events = self._events_since(today - timedelta(days=self.LOOKBACK_DAYS), today)
-        if events is None:
+        today = self._us_today()
+        reachable = False
+        for offset in range(self.LOOKBACK_DAYS + 1):
+            day = today - timedelta(days=offset)
+            events = self._day_events(day)
+            if not events:
+                if events is not None:
+                    reachable = True
+                continue
+            reachable = True
+            matched = [event for event in events
+                       if self._completed(event) and self._matches(event, keyword)]
+            if matched:
+                return self._format_events(day, matched, f"球队：{keyword}")
+        if not reachable:
             return "NBA 接口暂时无法连接，请稍后重试。"
-        matched = [event for event in events if self._matches(event, keyword)]
-        if not matched:
-            # 最近 15 场里没有这支球队，再逐天往回找最多一周。
-            for offset in range(1, 8):
-                day = today - timedelta(days=offset)
-                daily = self._events(day) or []
-                matched = [event for event in daily if self._matches(event, keyword)]
-                if matched:
-                    break
-        if not matched:
-            return f"最近 {self.LOOKBACK_DAYS} 天没有找到包含“{keyword}”的 NBA 比赛。"
-        latest = max(self._event_day(event) for event in matched)
-        day_events = [event for event in matched if self._event_day(event) == latest]
-        day_events.sort(key=lambda event: event.get("date", ""))
-        return self._format_events(latest, day_events, f"球队：{keyword}")
+        return f"最近 {self.LOOKBACK_DAYS} 天没有找到包含“{keyword}”的 NBA 比赛。"
+
+    def _latest_from_tsdb(self):
+        """ESPN 全挂时，用 TheSportsDB 的最近比赛兜个底（可能只有一场）。"""
+        recent = self._tsdb_recent()
+        finished = [event for event in (recent or []) if self._completed(event)]
+        if not finished:
+            return None
+        latest = max(self._event_day(event) for event in finished)
+        day_events = [event for event in finished if self._event_day(event) == latest]
+        return self._format_events(latest, day_events, "最近一次有最终比分")
 
     # ---------- 数据源 ----------
 
@@ -169,6 +206,13 @@ class NBAService:
                     time.sleep(0.5 * (attempt + 1))
         return None
 
+    def _espn_day(self, target):
+        for url in self.ESPN_URLS:
+            payload = self._fetch_json(url, params={"dates": target.strftime("%Y%m%d")})
+            if payload is not None:
+                return payload.get("events") or []
+        return None
+
     def _tsdb(self, path, params, key):
         """TheSportsDB 免费测试 key 默认 123，可在 .env 用 THESPORTSDB_KEY 换成自己的。"""
         cached = self._cache.get(key)
@@ -185,7 +229,7 @@ class NBAService:
         return events
 
     def _tsdb_recent(self):
-        """最近 15 场 NBA 比赛，按时间倒序。"""
+        """最近打完的几场 NBA 比赛（免费档现在只给 1 场）。"""
         return self._tsdb("eventspastleague.php", {"id": self.TSDB_LEAGUE}, "tsdb:recent")
 
     def _tsdb_day(self, target):
@@ -199,22 +243,8 @@ class NBAService:
         # 这个接口会带上当天所有篮球联赛，只留 NBA。
         return [event for event in events if event.get("league") in {None, "NBA"}]
 
-    def _espn_day(self, target):
-        payload = self._fetch_json(self.ESPN_URL, params={"dates": target.strftime("%Y%m%d")})
-        if payload is None:
-            return None
-        return payload.get("events") or []
-
-    def _espn_range(self, start, end):
-        payload = self._fetch_json(
-            self.ESPN_URL, params={"dates": f"{start:%Y%m%d}-{end:%Y%m%d}"}
-        )
-        if payload is None:
-            return None
-        return payload.get("events") or []
-
     def _rapidapi_day(self, target):
-        """备用数据源，免费额度每月 100 次，用尽会返回 429。"""
+        """最后的备用源，免费额度每月 100 次，用尽会返回 429。"""
         if not config.RAPIDAPI_NBA_KEY:
             return None
         for attempt in range(2):
@@ -231,44 +261,29 @@ class NBAService:
                     time.sleep(0.5)
         return None
 
-    def _events(self, target):
-        """单日比赛：TheSportsDB → ESPN → RapidAPI。
+    def _day_events(self, target):
+        """某一天的比赛：ESPN → TheSportsDB → RapidAPI，带 10 分钟缓存。
 
-        TheSportsDB 免费档的按天接口只返回部分联赛、常常没有 NBA，
-        所以空列表也要继续试下一个源；全都没有响应时才返回 None。
+        返回 None 表示三个源都没响应（网络问题），返回 [] 表示当天确实没有比赛。
         """
+        key = f"day:{target.isoformat()}"
+        cached = self._cache.get(key)
+        now = time.time()
+        if cached and now - cached[0] < self.CACHE_TTL:
+            return cached[1]
         reachable = False
-        for loader in (self._tsdb_day, self._espn_day, self._rapidapi_day):
+        result = None
+        for loader in (self._espn_day, self._tsdb_day, self._rapidapi_day):
             events = loader(target)
             if events:
-                return events
+                result = events
+                break
             if events is not None:
                 reachable = True
-        return [] if reachable else None
-
-    def _events_since(self, start, end):
-        """一段时间内的比赛：TheSportsDB 最近 15 场 → ESPN 区间 → RapidAPI 逐天。"""
-        recent = self._tsdb_recent()
-        if recent:
-            picked = [
-                event for event in recent
-                if start <= self._event_day(event) <= end
-            ]
-            if picked:
-                return picked
-        ranged = self._espn_range(start, end)
-        if ranged is not None:
-            return ranged
-        collected = []
-        reachable = False
-        day = end
-        while day >= start:
-            daily = self._rapidapi_day(day)
-            if daily is not None:
-                reachable = True
-                collected.extend(daily)
-            day -= timedelta(days=1)
-        return collected if reachable else None
+        if result is None:
+            result = [] if reachable else None
+        self._cache[key] = (now, result)
+        return result
 
     # ---------- 数据整理 ----------
 
@@ -337,13 +352,22 @@ class NBAService:
 
     @staticmethod
     def _event_day(event):
-        """ESPN 返回 UTC 时间戳，TheSportsDB 返回不带时区的 UTC，统一按美东（UTC-5）折算比赛日。"""
+        """各源的时间戳按 UTC 处理，统一折成美东（UTC-5）的比赛日。"""
         raw = event.get("date") or ""
         try:
             moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
         except ValueError:
             return date.today()
         return (moment - timedelta(hours=5)).date()
+
+    @staticmethod
+    def _beijing_label(event):
+        raw = event.get("date") or ""
+        try:
+            moment = datetime.fromisoformat(raw.replace("Z", "+00:00")) + timedelta(hours=8)
+        except ValueError:
+            return ""
+        return f"北京时间 {moment.month}月{moment.day}日 {moment:%H:%M}"
 
     @classmethod
     def _matches(cls, event, keyword):
@@ -371,12 +395,19 @@ class NBAService:
             status = ((event.get("status") or {}).get("type") or {})
             detail = status.get("detail") or status.get("shortDetail") or "状态未知"
             detail = {"Final": "已结束", "Scheduled": "未开始", "In Progress": "进行中"}.get(detail, detail)
+            completed = bool(status.get("completed"))
+            if not completed:
+                # 班牌用户看北京时间更有用，把开赛时间换算过来
+                detail = cls._beijing_label(event) or detail
             teams = []
             for competitor in cls._competitors(event):
                 team = competitor.get("team") or {}
                 name = team.get("displayName") or team.get("abbreviation") or "球队"
                 name = cls.TEAM_NAMES.get(name, name)
-                teams.append((name, competitor.get("score", "-")))
+                score = competitor.get("score", "-")
+                if not completed and str(score) in {"0", "", "None"}:
+                    score = "-"
+                teams.append((name, score))
             if len(teams) == 2:
                 lines.append(f"{teams[0][0]}  {teams[0][1]} : {teams[1][1]}  {teams[1][0]}    {detail}")
             elif teams:
