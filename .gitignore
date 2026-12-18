@@ -30,3 +30,6 @@ lib64/
 include/
 pyvenv.cfg
 *.log.*
+
+# 本地准备中的方案文档，不提交
+PLAN_BOARD_CHAT.md
