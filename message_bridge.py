@@ -14,6 +14,8 @@ from message_sender import send_parts
 
 logger = get_logger("message_bridge")
 BRIDGE_DB_PATH = Path("message_bridge.db")
+HISTORY_FLAGS = {"-H", "-hist", "-history", "--history", "--hist"}
+HELP_FLAGS = {"-h", "--help"}
 
 
 class MessageBridge:
@@ -39,12 +41,44 @@ class MessageBridge:
                     enabled INTEGER NOT NULL DEFAULT 1
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS received_messages (
+                    message_id TEXT PRIMARY KEY,
+                    channel TEXT NOT NULL,
+                    received_at TEXT NOT NULL
+                )
+            """)
             conn.commit()
+
+    @staticmethod
+    def parse_contact_args(argument):
+        """解析 /mset 参数，返回 (名称, 是否补发历史, 是否查看帮助)。
+
+        选项可以放在名称前后，与常见命令行习惯一致。
+        """
+        name_tokens = []
+        include_history = False
+        want_help = False
+        for token in argument.split():
+            if token in HISTORY_FLAGS:
+                include_history = True
+            elif token in HELP_FLAGS:
+                want_help = True
+            elif token.startswith("-"):
+                raise ValueError(
+                    f"不支持的选项：{token}。可用：-H、-hist、-history，或 -h 查看帮助。"
+                )
+            else:
+                name_tokens.append(token)
+        if len(name_tokens) > 1:
+            raise ValueError("联系人名称只能有一个，且不能包含空格。")
+        name = name_tokens[0] if name_tokens else ""
+        return name, include_history, want_help
 
     def set_forwarder(self, send_func):
         self.forwarder = send_func
 
-    def set_contact(self, name):
+    def set_contact(self, name, include_history=False):
         name = safe_text(name.strip())
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
             return "主题名称只能包含字母、数字、短横线和下划线，长度 1 到 64。"
@@ -58,8 +92,76 @@ class MessageBridge:
                 (name, topic, today),
             )
             conn.commit()
+        if include_history:
+            self._forward_history(name, topic)
         self._start_listener(name, topic)
-        return f"已绑定 {name}。网页/ntfy 主题：{config.NTFY_BASE_URL}/{topic}\n有效期：今天。"
+        suffix = "（已补发当天缓存消息）" if include_history else ""
+        return f"已绑定 {name}。网页/ntfy 主题：{config.NTFY_BASE_URL}/{topic}\n有效期：今天。{suffix}"
+
+    def _message_seen(self, message_id):
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM received_messages WHERE message_id = ? LIMIT 1",
+                (message_id,),
+            ).fetchone()
+        return row is not None
+
+    def _mark_message_seen(self, message_id, channel):
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO received_messages(message_id, channel, received_at) "
+                "VALUES (?, ?, ?)",
+                (message_id, channel, datetime.now().isoformat(timespec="seconds")),
+            )
+            conn.commit()
+
+    def _forward_event(self, name, event):
+        """转发一条 ntfy 消息，过滤机器人自己发出的消息并去重。"""
+        content = safe_text(event.get("message", ""))
+        if not content:
+            return False
+        if event.get("title") == "[SCHOOL]" or content.startswith("【学校】"):
+            return False
+        message_id = str(event.get("id") or event.get("sequence_id") or "")
+        if message_id and self._message_seen(message_id):
+            return False
+        if not self.forwarder:
+            logger.error("ntfy 消息无法转发：班牌发送器尚未设置")
+            return False
+        send_parts(self.forwarder, content, f"[{name}] ")
+        if message_id:
+            self._mark_message_seen(message_id, name)
+        return True
+
+    def _forward_history(self, name, topic):
+        """补发今天 0 点以来 ntfy 服务器缓存的消息。"""
+        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        since = int(midnight.timestamp())
+        url = f"{config.NTFY_BASE_URL}/{topic}/json"
+        try:
+            response = requests.get(
+                url,
+                params={"poll": "1", "since": since},
+                timeout=15,
+            )
+            response.raise_for_status()
+        except Exception as exc:
+            logger.warning("拉取 ntfy 历史消息失败：%s", exc)
+            return 0
+        count = 0
+        for line in response.iter_lines(decode_unicode=True):
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("event") not in {None, "message"}:
+                continue
+            if self._forward_event(name, event):
+                count += 1
+        logger.info("已检查 ntfy 历史缓存：主题=%s，补发=%s 条", topic, count)
+        return count
 
     def current(self):
         today = datetime.now().date().isoformat()
@@ -110,8 +212,8 @@ class MessageBridge:
         try:
             import websocket
         except ImportError:
-            logger.warning("未安装 websocket-client，联系人消息监听暂未启动")
-            return
+            logger.warning("未安装 websocket-client，使用 ntfy JSON 长连接监听联系人消息")
+            websocket = None
         stop_event = threading.Event()
         self._stop_events[name] = stop_event
         thread = threading.Thread(
@@ -134,6 +236,10 @@ class MessageBridge:
             if datetime.now().date().isoformat() != self._active_date(name):
                 stop_event.set()
                 break
+            if websocket is None:
+                if not self._listen_json(name, topic, stop_event):
+                    stop_event.wait(5)
+                continue
             try:
                 socket = websocket.create_connection(url, timeout=30)
                 logger.info("ntfy WebSocket 已连接：%s", topic)
@@ -147,18 +253,15 @@ class MessageBridge:
                         raise
                     if not raw:
                         break
+                    if stop_event.is_set():
+                        break
                     event = json.loads(raw)
                     if event.get("event") != "message":
                         continue
                     content = safe_text(event.get("message", ""))
                     logger.info("收到 ntfy 消息：主题=%s，长度=%s", topic, len(content))
-                    if event.get("title") == "[SCHOOL]" or content.startswith("【学校】"):
-                        continue
-                    if not self.forwarder:
-                        logger.error("ntfy 消息无法转发：班牌发送器尚未设置")
-                        continue
-                    send_parts(self.forwarder, content, f"[{name}] ")
-                    logger.info("ntfy 消息已转发到班牌：%s", name)
+                    if self._forward_event(name, event):
+                        logger.info("ntfy 消息已转发到班牌：%s", name)
                 socket.close()
             except Exception as exc:
                 logger.warning("ntfy 监听 %s 断开：%s，稍后重连", name, exc)
@@ -175,6 +278,9 @@ class MessageBridge:
             for line in response.iter_lines(decode_unicode=True):
                 if stop_event.is_set():
                     break
+                if datetime.now().date().isoformat() != self._active_date(name):
+                    stop_event.set()
+                    break
                 if not line:
                     continue
                 event = json.loads(line)
@@ -182,10 +288,7 @@ class MessageBridge:
                     continue
                 content = safe_text(event.get("message", ""))
                 logger.info("收到 ntfy JSON 消息：主题=%s，长度=%s", topic, len(content))
-                if event.get("title") == "[SCHOOL]" or content.startswith("【学校】"):
-                    continue
-                if self.forwarder:
-                    send_parts(self.forwarder, content, f"[{name}] ")
+                if self._forward_event(name, event):
                     logger.info("ntfy JSON 消息已转发到班牌：%s", name)
             return True
         except Exception as exc:
@@ -199,6 +302,19 @@ class MessageBridge:
                 (name,),
             ).fetchone()
         return row[0] if row else ""
+
+    def restore_active(self):
+        """恢复今天仍有效的联系人监听（服务重启后调用）。"""
+        current = self.current()
+        if not current:
+            return None
+        name, topic, _ = current
+        thread = self._threads.get(name)
+        if thread and thread.is_alive():
+            return name
+        self._start_listener(name, topic)
+        logger.info("已恢复联系人消息监听：%s", name)
+        return name
 
     def close_all(self):
         for event in self._stop_events.values():

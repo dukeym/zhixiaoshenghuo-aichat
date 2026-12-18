@@ -17,7 +17,8 @@
                  ├─ NBAService → RapidAPI，独立于 AI
                  ├─ PetService → SQLite 电子宠物与任务
                  ├─ MessageBridge → ntfy 联系人转发
-                 └─ WeChatWebhook ← Cloudflare Tunnel ← 手机短信转发器
+                 ├─ WeChatWebhook ← Cloudflare Tunnel ← 手机短信转发器
+                 └─ WebAdmin → Flask 控制台（127.0.0.1:8081）
 ```
 
 ## 3. 启动、停止和状态
@@ -107,25 +108,78 @@ https://webhook.dukeym.sryze.cc/wechat-webhook/<WECHAT_WEBHOOK_SECRET>
 
 Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`，不调用聊天模型，也不写入普通 AI 对话上下文。
 
-## 6. 配置和数据
+## 6. ntfy 联系人通道
+
+```text
+/mset 主题名
+/mset 主题名 -H
+/mset -H 主题名
+/m 消息内容
+/mset off
+```
+
+`/mset` 绑定的联系人当天有效，`message_bridge.py` 通过 ntfy WebSocket 监听对方回复并转发到班牌；缺少 `websocket-client` 时自动降级为 ntfy JSON 长连接。服务重启后 `bot.py` 会调用 `restore_active()` 自动恢复当天仍有效的监听。
+
+绑定参数支持 `-H`、`-hist`、`-history`（可放在主题名前后），用于补发当天 0 点以来 ntfy 服务器缓存的消息；收到的消息 ID 保存在 `message_bridge.db` 的 `received_messages` 表中，避免重复转发。`/mset -h` 查看模块帮助。
+
+## 7. Web 控制台
+
+`bot.py` 启动时会在后台线程里起一个 Flask 应用，监听 `127.0.0.1:8081`，和轮询、Webhook 同一个进程，不阻塞主循环。
+
+作用：
+
+- 查看：消息总数、今日消息数、轮询间隔、最后一条消息时间、最近 15 条聊天记录、`bot.log` 尾部。
+- 开关：`ai_send`、`search`、`daily_weather`、`scheduled_tasks`，写进 `bot_settings`，下一轮循环立即生效。
+- 切换：聊天模型和搜索模型，与 `/switch` 命令写同一份设置（`active_provider`、`active_search_provider`）。
+
+数据流：
+
+```text
+浏览器 → Cloudflare Tunnel → 127.0.0.1:8081 (web_admin.py)
+                                  ├─ 读 bot_settings / messages → 页面
+                                  └─ 写 bot_settings → runtime_switches → bot.py 主循环
+```
+
+开关值存在 SQLite 的 `bot_settings`，从未写入时回落到 `.env` 的 `AI_SEND_ENABLED`、`SEARCH_ENABLED`。注意 `config.AI_SEND_ENABLED` 这类是导入时读死的常量，主循环已经改用 `runtime_switches.is_on()`；以后新增发送类功能也要走这个入口，否则控制台上的开关不生效。
+
+配置：
+
+```env
+WEB_ADMIN_ENABLED=true
+WEB_ADMIN_HOST=127.0.0.1
+WEB_ADMIN_PORT=8081
+WEB_ADMIN_TOKEN=随机字符串
+```
+
+鉴权：设置 token 后所有请求都要带 `?token=`、`X-Web-Token` 头或 Cookie；没设 token 时只允许监听回环地址，监听其他地址会拒绝启动。
+
+失败表现和排查：
+
+- 8081 打不开：端口被占用或 `WEB_ADMIN_ENABLED=false`，看 `bot.log` 里的「Web 控制台」日志。
+- 返回 401：token 不对，用 `/?token=...` 重新打开一次。
+- 点模型提示「控制台没有跟随 bot.py 启动」：`web_admin` 单独运行时没有 AIService，模型切换必须随 `bot.py` 启动。
+- 开关点了没反应：确认主循环走的是 `runtime_switches.is_on()`，而且控制台和 bot 指向同一个数据库。
+
+## 8. 配置和数据
 
 `.env.example` 是配置模板，`.env` 是本机真实配置，禁止提交。关键配置分为：
 
 - 班牌：`CHAT_BASE_URL`、授权信息、学生和监护人标识。
 - 聊天模型：`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`MIMO_API_KEY`、`MIMO_MODEL`、`MOONSHOT_API_KEY`、`KIMI_MODEL`。
 - 搜索：`SEARCH_ENABLED`、`SEARCH_PROVIDER`、`SEARCH_MAX_RESULTS`、`SEARCH_TIMEOUT`。
-- 运行：`POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`。班牌当前只有历史记录 HTTP 接口，没有可复用的班牌 WebSocket/SSE；默认轮询间隔为 1 秒。
+- 运行：`POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`。班牌当前只有历史记录 HTTP 接口，没有可复用的班牌 WebSocket/SSE；默认轮询间隔 10 秒，`FAST_POLL_WINDOWS` 覆盖的高峰时段用 `FAST_POLL_INTERVAL`（3 秒）。
 - Webhook：`WECHAT_WEBHOOK_HOST`、`WECHAT_WEBHOOK_PORT`、`WECHAT_WEBHOOK_SECRET`、`WECHAT_WEBHOOK_KEYWORD`。
 
 SQLite 数据库、日志、虚拟环境和临时附件不属于源代码，不要提交。正式机器人和终端模式使用不同数据库。
 
-## 7. 测试和排查
+## 9. 测试和排查
 
 基础检查：
 
 ```bash
 python -m py_compile *.py
 python -m unittest discover
+python -m unittest test_web_admin
 git diff --check
 service zhixiaoshenghuo-aichat status
 service cloudflared status
@@ -149,7 +203,7 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 - Kimi 切换失败：检查 `.env` 是否有 `MOONSHOT_API_KEY`，重启服务后再试。
 - 搜索无结果：检查搜索开关、Key、搜索服务选择和日志中的 API 错误。
 
-## 8. 新功能开发规范
+## 10. 新功能开发规范
 
 每个新功能至少同时完成：
 
@@ -160,6 +214,6 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 5. 更新 `.env.example`，但不提交真实密钥。
 6. 提交信息说明功能目的，并在重启服务前确认 `git diff --check` 通过。
 
-## 9. 接手顺序
+## 11. 接手顺序
 
 先读本文件和 README，再读 `config.py`、`bot.py`、`ai_service.py`。涉及模型时读 `deepseek_api.py` 和 `web_search.py`；涉及微信转发时读 `wechat_webhook.py`、`message_sender.py` 和 Cloudflare Tunnel 配置。

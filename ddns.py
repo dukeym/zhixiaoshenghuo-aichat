@@ -1,0 +1,237 @@
+"""Cloudflare DDNS：公网 IP 变了就更新 A 记录。
+
+电信宽带的公网 IP 会隔段时间变化，这个脚本每次运行检测一次出口 IP，
+和 Cloudflare 上的 A 记录比对，不一致才调用 API 修改，IP 没变不碰接口。
+
+配置写在 .env（或直接给环境变量）：
+
+    CLOUDFLARE_API_TOKEN=...        # 权限只要 Zone.DNS:Edit
+    CLOUDFLARE_ZONE=example.com     # 你的根域名，也可以改用 CLOUDFLARE_ZONE_ID
+    DDNS_RECORD=home.example.com    # 要更新的 A 记录名
+    DDNS_PROXIED=true               # 是否开启橙云代理，默认 true
+    DDNS_TTL=120                    # 橙云开启时 TTL 由 Cloudflare 接管，这里只是兜底
+
+用法：
+
+    python ddns.py --print-ip       # 只看当前公网 IP
+    python ddns.py --dry-run        # 走完流程但不写 Cloudflare
+    python ddns.py                  # 检查并更新，IP 未变直接退出
+    python ddns.py --force          # 忽略本地缓存，强制核对一次
+
+定时运行（每 5 分钟，crontab -e 加一行）：
+
+    */5 * * * * cd /home/dukeym/ai-chat-bot && .venv/bin/python ddns.py >> ddns-cron.log 2>&1
+
+或者用 systemd timer（/etc/systemd/system/cloudflare-ddns.service）：
+
+    [Unit]
+    Description=Cloudflare DDNS
+    After=network-online.target
+
+    [Service]
+    Type=oneshot
+    WorkingDirectory=/home/dukeym/ai-chat-bot
+    ExecStart=/home/dukeym/ai-chat-bot/.venv/bin/python ddns.py
+
+对应 .timer：
+
+    [Unit]
+    Description=Run Cloudflare DDNS every 5 minutes
+
+    [Timer]
+    OnBootSec=1min
+    OnUnitActiveSec=5min
+
+    [Install]
+    WantedBy=timers.target
+
+注意：检测 IP 默认直连、不走 http_proxy，否则拿到的是代理出口 IP。
+如果这台机器确实必须走代理才能上网，设置 DDNS_TRUST_ENV=true。
+"""
+
+import argparse
+import ipaddress
+import json
+import os
+import sys
+from pathlib import Path
+
+import requests
+from dotenv import load_dotenv
+
+from app_logging import get_logger
+
+
+API_BASE = "https://api.cloudflare.com/client/v4"
+IP_ENDPOINTS = (
+    "https://api.ipify.org",
+    "https://ipv4.icanhazip.com",
+    "https://ifconfig.me/ip",
+    "https://ipinfo.io/ip",
+)
+STATE_PATH = Path(__file__).with_name(".ddns_state.json")
+
+logger = get_logger("ddns")
+
+
+def make_session() -> requests.Session:
+    session = requests.Session()
+    # 默认直连：走代理时检测到的是代理出口 IP，会把解析指错地方。
+    if os.getenv("DDNS_TRUST_ENV", "").strip().lower() != "true":
+        session.trust_env = False
+    session.headers["User-Agent"] = "aichat-ddns/1.0"
+    return session
+
+
+def public_ip(session: requests.Session) -> str:
+    errors = []
+    for url in IP_ENDPOINTS:
+        try:
+            response = session.get(url, timeout=8)
+            response.raise_for_status()
+            value = response.text.strip().splitlines()[0].strip()
+            return str(ipaddress.IPv4Address(value))
+        except Exception as exc:  # 单个源失败就换下一个
+            errors.append(f"{url} → {exc}")
+    raise RuntimeError("获取公网 IP 失败：" + "；".join(errors))
+
+
+class Cloudflare:
+    def __init__(self, token: str, session: requests.Session):
+        self.session = session
+        self.session.headers["Authorization"] = f"Bearer {token}"
+
+    def call(self, method: str, path: str, **kwargs):
+        response = self.session.request(
+            method, API_BASE + path, timeout=20, **kwargs
+        )
+        try:
+            payload = response.json()
+        except ValueError:
+            raise RuntimeError(f"Cloudflare 返回了非 JSON 内容：HTTP {response.status_code}")
+        if not payload.get("ok"):
+            raise RuntimeError(f"Cloudflare API 报错：{payload.get('errors')}")
+        return payload["result"]
+
+    def zone_id(self, zone_name: str) -> str:
+        fixed = os.getenv("CLOUDFLARE_ZONE_ID", "").strip()
+        if fixed:
+            return fixed
+        rows = self.call("GET", "/zones", params={"name": zone_name, "per_page": 1})
+        if not rows:
+            raise RuntimeError(f"找不到域名 {zone_name}，检查 token 权限或域名拼写")
+        return rows[0]["id"]
+
+    def find_record(self, zone_id: str, name: str):
+        rows = self.call(
+            "GET",
+            f"/zones/{zone_id}/dns_records",
+            params={"type": "A", "name": name},
+        )
+        return rows[0] if rows else None
+
+    def create_record(self, zone_id: str, name: str, ip: str, proxied: bool, ttl: int):
+        return self.call(
+            "POST",
+            f"/zones/{zone_id}/dns_records",
+            json={"type": "A", "name": name, "content": ip, "ttl": ttl, "proxied": proxied},
+        )
+
+    def update_record(self, zone_id: str, record_id: str, name: str, ip: str, proxied: bool, ttl: int):
+        return self.call(
+            "PATCH",
+            f"/zones/{zone_id}/dns_records/{record_id}",
+            json={"type": "A", "name": name, "content": ip, "ttl": ttl, "proxied": proxied},
+        )
+
+
+def load_state() -> dict:
+    try:
+        return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(name: str, ip: str):
+    state = load_state()
+    state[name] = ip
+    try:
+        STATE_PATH.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    except OSError as exc:
+        logger.warning("写入本地状态失败（不影响解析）：%s", exc)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Cloudflare DDNS 更新器")
+    parser.add_argument("--dry-run", action="store_true", help="只打印结果，不修改解析")
+    parser.add_argument("--print-ip", action="store_true", help="只输出当前公网 IP")
+    parser.add_argument("--force", action="store_true", help="忽略本地缓存，强制核对")
+    args = parser.parse_args()
+
+    load_dotenv()
+    session = make_session()
+
+    try:
+        ip = public_ip(session)
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        return 1
+
+    logger.info("当前公网 IP：%s", ip)
+    if args.print_ip:
+        print(ip)
+        return 0
+
+    token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+    record_name = os.getenv("DDNS_RECORD", "").strip()
+    zone_name = os.getenv("CLOUDFLARE_ZONE", "").strip()
+
+    if not token:
+        logger.error("缺少 CLOUDFLARE_API_TOKEN，请在 .env 里补上（权限 Zone.DNS:Edit）")
+        return 2
+    if not record_name:
+        logger.error("缺少 DDNS_RECORD，例如 DDNS_RECORD=home.example.com")
+        return 2
+    if not zone_name and not os.getenv("CLOUDFLARE_ZONE_ID", "").strip():
+        logger.error("缺少 CLOUDFLARE_ZONE 或 CLOUDFLARE_ZONE_ID")
+        return 2
+
+    if not args.force and load_state().get(record_name) == ip:
+        logger.info("IP 没有变化，跳过更新")
+        return 0
+
+    proxied = os.getenv("DDNS_PROXIED", "true").strip().lower() == "true"
+    ttl = int(os.getenv("DDNS_TTL", "120"))
+
+    client = Cloudflare(token, session)
+    try:
+        zone_id = client.zone_id(zone_name)
+        record = client.find_record(zone_id, record_name)
+
+        if record is None:
+            if args.dry_run:
+                logger.info("[dry-run] 记录不存在，将新建 %s → %s", record_name, ip)
+                return 0
+            client.create_record(zone_id, record_name, ip, proxied, ttl)
+            logger.info("已新建 A 记录 %s → %s", record_name, ip)
+        elif record["content"] == ip:
+            logger.info("Cloudflare 上已经是 %s，不需要改", ip)
+        elif args.dry_run:
+            logger.info(
+                "[dry-run] 将把 %s 从 %s 改为 %s", record_name, record["content"], ip
+            )
+            return 0
+        else:
+            old = record["content"]
+            client.update_record(zone_id, record["id"], record_name, ip, proxied, ttl)
+            logger.info("已更新 %s：%s → %s", record_name, old, ip)
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        return 1
+
+    save_state(record_name, ip)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 import config
+import runtime_switches
 
 
 SEARCH_WORDS = (
@@ -28,7 +29,7 @@ class WebSearch:
         return any(word in normalized for word in SEARCH_WORDS)
 
     def maybe_search(self, query: str) -> str:
-        if not config.SEARCH_ENABLED or not self.should_search(query):
+        if not runtime_switches.is_on("search") or not self.should_search(query):
             return ""
 
         if self._looks_like_sports(query):

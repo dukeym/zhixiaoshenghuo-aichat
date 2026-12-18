@@ -1,4 +1,5 @@
 import config
+import runtime_switches
 from datetime import datetime
 from database import Database
 from deepseek_api import DeepSeekAPI
@@ -66,6 +67,7 @@ MODULE_HELP = {
     "/m help": (
         "消息转发命令：\n"
         "/mset 名称：绑定当天的联系人和 ntfy 主题\n"
+        "/mset 名称 -H：绑定并补发当天缓存消息\n"
         "/mset：查看当前联系人\n"
         "/mset off：关闭当前联系人通道\n"
         "/m 消息内容：发送消息给当前联系人"
@@ -73,8 +75,11 @@ MODULE_HELP = {
     "/mset help": (
         "联系人管理：\n"
         "/mset abc：绑定主题 abc，监听当天消息\n"
+        "/mset abc -H：绑定并补发当天 0 点以来的缓存消息\n"
+        "选项 -H、-hist、-history 效果相同，可放在名称前后，如 /mset -H abc\n"
         "/mset：查看当前联系人\n"
         "/mset off：关闭监听\n"
+        "/mset -h：查看本帮助\n"
         "消息正文会自动按 150 字限制拆分。"
     ),
     "/search help": "/search 内容：强制联网搜索指定内容。",
@@ -94,6 +99,8 @@ class AIService:
 
     def __init__(self, db=None, enable_bridge=True):
         self.db = db or Database()
+        # 开关跟随当前数据库，终端模式不会改动正式机器人的设置。
+        runtime_switches.setup(self.db)
         self.deepseek = DeepSeekAPI()
         self.search = WebSearch()
         self.weather = WeatherService()
@@ -184,7 +191,15 @@ class AIService:
             if not argument:
                 current = self.bridge.current()
                 return f"当前联系人：{current[0]}" if current else "当前没有绑定联系人。用法：/mset 名称"
-            return self.bridge.set_contact(argument)
+            try:
+                name, include_history, want_help = self.bridge.parse_contact_args(argument)
+            except ValueError as exc:
+                return str(exc)
+            if want_help:
+                return MODULE_HELP["/mset help"]
+            if not name:
+                return "用法：/mset 名称 [-H]，例如 /mset abc -H 或 /mset -H abc"
+            return self.bridge.set_contact(name, include_history=include_history)
 
         if command == "/m" or command.startswith("/m "):
             if self.bridge is None:
@@ -281,14 +296,6 @@ class AIService:
                 {"role": "system", "content": pet_prompt},
                 {"role": "user", "content": pet_text},
             ])
-        if command == "/help":
-            lines = ["可用命令："]
-            lines.extend(
-                f"{name}：{description}"
-                for name, description in COMMANDS.items()
-            )
-            lines.append("\n普通文字消息会交给当前模型处理。")
-            return "\n".join(lines)
 
         if command == "/model":
             provider = self.deepseek.current_provider()

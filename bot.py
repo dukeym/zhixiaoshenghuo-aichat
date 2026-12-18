@@ -2,6 +2,8 @@ import time
 from datetime import datetime
 
 import config
+import runtime_switches
+import web_admin
 from ai_service import AIService
 from message_processor import MessageProcessor
 from app_logging import get_logger
@@ -35,7 +37,7 @@ def split_message(content: str, max_length: int = 150) -> list[str]:
 
 
 def get_poll_interval() -> float:
-    """高频时间段每 3 秒轮询，其余时间使用默认间隔。"""
+    """高频时间段使用 FAST_POLL_INTERVAL，其余时间使用 POLL_INTERVAL。"""
     now = datetime.now().time()
     current_minutes = now.hour * 60 + now.minute
 
@@ -74,8 +76,10 @@ def send_daily_weather(processor, ai):
 
 def main():
     processor = MessageProcessor()
+    runtime_switches.setup(processor.db)
     ai = AIService()
     ai.bridge.set_forwarder(processor.api.send_message)
+    ai.bridge.restore_active()
     WeChatWebhook(
         processor.api.send_message,
         logger,
@@ -84,15 +88,20 @@ def main():
         config.WECHAT_WEBHOOK_SECRET,
         config.WECHAT_WEBHOOK_KEYWORD,
     ).start()
+    web_admin.start(ai, processor.db, logger)
 
     logger.info("AI Chat Bot 已启动")
     logger.info("轮询间隔: %s 秒", config.POLL_INTERVAL)
-    logger.info("AI_SEND_ENABLED: %s", config.AI_SEND_ENABLED)
+    logger.info("AI 发送开关: %s", runtime_switches.is_on("ai_send"))
 
     while True:
         try:
-            if config.AI_SEND_ENABLED:
+            ai_send = runtime_switches.is_on("ai_send")
+
+            if ai_send and runtime_switches.is_on("daily_weather"):
                 send_daily_weather(processor, ai)
+
+            if ai_send and runtime_switches.is_on("scheduled_tasks"):
                 for task in ai.pet.due_tasks():
                     if task["task_type"] == "weather":
                         content = ai.weather.forecast()
@@ -118,7 +127,7 @@ def main():
 
                     logger.info("AI 回复: %s", reply)
 
-                    if config.AI_SEND_ENABLED:
+                    if ai_send:
                         replies = reply if isinstance(reply, list) else [reply]
                         parts = []
                         for item in replies:
@@ -142,7 +151,7 @@ def main():
 
                         logger.info("AI 回复已发送")
                     else:
-                        logger.info("AI_SEND_ENABLED=false，本次不会实际发送")
+                        logger.info("AI 发送开关已关闭，本次不会实际发送")
 
                 except Exception as exc:
                     logger.exception("处理消息失败: %s", exc)

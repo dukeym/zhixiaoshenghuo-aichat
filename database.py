@@ -159,6 +159,17 @@ class Database:
             ).fetchone()
         return int(row[0])
 
+    def count_messages_on(self, date_prefix: str) -> int:
+        """统计某一天（insert_time 以 YYYY-MM-DD 开头）的消息数。"""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM messages "
+                "WHERE message_guid NOT LIKE 'terminal-%' "
+                "AND insert_time LIKE ?",
+                (f"{date_prefix}%",),
+            ).fetchone()
+        return int(row[0])
+
     def get_summary(self) -> str:
         with self._connect() as conn:
             row = conn.execute(

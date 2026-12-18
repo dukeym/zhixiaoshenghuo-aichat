@@ -87,13 +87,13 @@ KIMI_MODEL = os.getenv("KIMI_MODEL", "moonshot-v1-8k")
 # =========================
 
 POLL_INTERVAL = float(
-    os.getenv("POLL_INTERVAL", "1")
+    os.getenv("POLL_INTERVAL", "10")
 )
 
 REQUEST_RETRIES = int(os.getenv("REQUEST_RETRIES", "3"))
 REQUEST_RETRY_BACKOFF = float(os.getenv("REQUEST_RETRY_BACKOFF", "1"))
 
-FAST_POLL_INTERVAL = float(os.getenv("FAST_POLL_INTERVAL", "1"))
+FAST_POLL_INTERVAL = float(os.getenv("FAST_POLL_INTERVAL", "3"))
 FAST_POLL_WINDOWS = os.getenv(
     "FAST_POLL_WINDOWS",
     "06:20-06:30,07:30-07:40,08:20-08:30,09:10-09:20,"
@@ -136,6 +136,13 @@ SEARCH_LOCATION = os.getenv("SEARCH_LOCATION", "河北邯郸")
 SEARCH_SNIPPET_MAX_LENGTH = int(
     os.getenv("SEARCH_SNIPPET_MAX_LENGTH", "300")
 )
+
+WEB_ADMIN_ENABLED = (
+    os.getenv("WEB_ADMIN_ENABLED", "true").lower() == "true"
+)
+WEB_ADMIN_HOST = os.getenv("WEB_ADMIN_HOST", "127.0.0.1")
+WEB_ADMIN_PORT = int(os.getenv("WEB_ADMIN_PORT", "8081"))
+WEB_ADMIN_TOKEN = os.getenv("WEB_ADMIN_TOKEN", "")
 
 WEATHER_LOCATION = os.getenv("WEATHER_LOCATION", "邯郸")
 WEATHER_TIMEOUT = float(os.getenv("WEATHER_TIMEOUT", "8"))

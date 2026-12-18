@@ -50,7 +50,13 @@ python terminal_chat.py
 
 `wechat_webhook.py`：接收手机转发器的微信通知，筛选班主任消息后直接发班牌。
 
+`web_admin.py`、`web_admin.html`：Web 控制台，查看状态、切换开关和模型。
+
+`runtime_switches.py`：运行期开关，Web 控制台和班牌命令共用、即时生效。
+
 `monitor.py`：独立接口监控程序。
+
+`ddns.py`：公网 IP 变化时更新 Cloudflare A 记录，独立运维脚本。
 
 ## 常用命令
 
@@ -95,11 +101,15 @@ python terminal_chat.py
 
 ```text
 /mset 主题名
+/mset 主题名 -H
+/mset -H 主题名
 /m 消息内容
 /mset off
 ```
 
 `/m` 发送给当前联系人，对方回复会转发回班牌。监听只在 `bot.py` 启动，终端模式不监听。
+
+绑定后默认只接收之后的新消息。加上 `-H`、`-hist` 或 `-history` 会在绑定后补发当天 0 点以来 ntfy 缓存的消息，选项放在主题名前后都可以；已经转发过的消息会自动去重。`/mset -h` 可查看模块帮助。
 
 ## 微信 Webhook
 
@@ -126,9 +136,35 @@ https://你的域名/wechat-webhook/你的secret
 
 只包含“班主任”的通知会被转发，直接调用班牌接口，不经过 AI。内网运行时需要 Cloudflare Tunnel 等固定 HTTPS 入口；公网服务器可用反向代理转发到 8080。
 
+## Web 控制台
+
+`bot.py` 启动时会同时起一个 Flask 控制台，默认监听 `127.0.0.1:8081`，不阻塞轮询：
+
+```text
+http://127.0.0.1:8081/?token=你的WEB_ADMIN_TOKEN
+```
+
+页面可以做四件事：
+
+- 看概览：消息总数、今日消息、轮询间隔、最后一条消息时间。
+- 拨开关：AI 回复发送、联网搜索、每日天气推送、定时任务推送，改完立即生效，不用重启。
+- 切模型：聊天模型（DeepSeek / 小米 MiMo / Kimi）和搜索模型（Kimi Basic / Pro），和 `/switch` 命令共用同一份状态。
+- 看信息：最近 15 条聊天记录、`bot.log` 尾部 80 行。
+
+`.env` 配置：
+
+```env
+WEB_ADMIN_ENABLED=true
+WEB_ADMIN_HOST=127.0.0.1
+WEB_ADMIN_PORT=8081
+WEB_ADMIN_TOKEN=自己设置的随机字符串
+```
+
+`WEB_ADMIN_HOST` 不是 `127.0.0.1` 时必须设置 `WEB_ADMIN_TOKEN`，否则控制台拒绝启动。公网访问沿用现有 Cloudflare Tunnel，加一条 ingress 指向 `127.0.0.1:8081` 即可；第一次访问带一次 `?token=...`，会写入 Cookie，之后直接打开。
+
 ## 配置和数据
 
-配置模板在 `.env.example`。重要变量包括 `POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`RAPIDAPI_NBA_KEY`、`NTFY_TOPIC` 和 `WECHAT_WEBHOOK_*`。当前班牌历史接口默认每 1 秒轮询一次；不要再低于 1 秒，避免触发接口限流。
+配置模板在 `.env.example`。重要变量包括 `POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`、`DEEPSEEK_API_KEY`、`MIMO_API_KEY`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`RAPIDAPI_NBA_KEY`、`NTFY_TOPIC`、`WECHAT_WEBHOOK_*` 和 `WEB_ADMIN_*`。班牌历史接口默认每 10 秒轮询一次，上课前后等高峰时段（`FAST_POLL_WINDOWS`）用 `FAST_POLL_INTERVAL`，默认 3 秒；不要再低于 1 秒，避免触发接口限流。
 
 `.env`、SQLite 数据库、日志和临时附件都不应提交。正式机器人和终端模拟使用不同数据库。
 
@@ -140,6 +176,6 @@ python -m unittest discover
 git diff --check
 ```
 
-修改真实发送功能时，优先使用终端模式或关闭 `AI_SEND_ENABLED` 测试。103 错误检查登录信息；模型编码错误检查 `deepseek_api.py`；ntfy 问题检查主题和 HTTPS；Webhook 问题检查 bot、端口、Tunnel 和 secret；NBA 问题检查 RapidAPI key 和额度。
+修改真实发送功能时，优先使用终端模式或关闭 `AI_SEND_ENABLED` 测试。103 错误检查登录信息；模型编码错误检查 `deepseek_api.py`；ntfy 问题检查主题和 HTTPS；Webhook 问题检查 bot、端口、Tunnel 和 secret；NBA 问题检查 RapidAPI key 和额度；控制台打不开检查 `WEB_ADMIN_*` 和 8081 端口占用。
 
 接手时建议先读本文件，再读 `config.py`、`ai_service.py`、`bot.py` 和对应功能模块。新增命令时同时更新命令表、模块帮助和测试。

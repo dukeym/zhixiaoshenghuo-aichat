@@ -4,6 +4,7 @@
 
 # 本地登录资料和临时文件
 tempfile/
+.codex-attachments/
 
 __pycache__/
 *.py[cod]
@@ -13,9 +14,18 @@ __pycache__/
 *.sqlite3
 
 *.log
+.ddns_state.json
 
 .venv/
 venv/
 
 .vscode/
 .idea/
+
+# 服务器上把虚拟环境建在仓库里
+bin/
+lib/
+lib64/
+include/
+pyvenv.cfg
+*.log.*

@@ -57,6 +57,9 @@ class DeepSeekAPI:
     def _client(self):
         return self.clients[self.provider]
 
+    def _temperature(self, default: float) -> float:
+        return 1.0 if self.provider == "kimi" else default
+
     @staticmethod
     def _clean_reply(content: str) -> str:
         """移除模型误输出的工具调用过程，只保留给用户看的正文。"""
@@ -103,7 +106,7 @@ class DeepSeekAPI:
                 model=self._model(),
                 messages=messages,
                 stream=False,
-                temperature=0.7,
+                temperature=self._temperature(0.7),
             )
         except Exception as exc:
             raise RuntimeError(
@@ -129,7 +132,7 @@ class DeepSeekAPI:
                 model=self._model(),
                 messages=retry_messages,
                 stream=False,
-                temperature=0.7,
+                temperature=self._temperature(0.7),
             )
             content = self._clean_reply(
                 retry_response.choices[0].message.content or ""
@@ -176,7 +179,7 @@ class DeepSeekAPI:
                 {"role": "user", "content": prompt},
             ],
             stream=False,
-            temperature=0.2,
+            temperature=self._temperature(0.2),
         )
         content = response.choices[0].message.content
         if not content:
