@@ -1,7 +1,9 @@
 import time
 
-import requests
 from http.cookies import SimpleCookie
+from urllib.parse import urlparse
+
+import requests
 
 import config
 from app_logging import get_logger, safe_text
@@ -79,17 +81,23 @@ class ChatAPI:
 
         历史配置有两种写法：完整的 `acw_tc=xxx`，或者只写了 acw_tc 的值
         （`.env` 里的 CHAT_COOKIE 就是裸值），两种都要认得。
+
+        必须带上和服务器一致的 domain（zhixiaoshenghuo.com）和 path=/：
+        不带 domain 的 Cookie 不会覆盖服务端 Set-Cookie 下发的新 acw_tc，
+        旧的过期 Cookie 会一直留在 CookieJar 里。
         """
         raw = (raw or "").strip()
         if not raw:
             return
+        host = urlparse(self.base_url).hostname or "zhixiaoshenghuo.com"
+        self.session.cookies.clear()
         if "=" in raw:
             parsed = SimpleCookie()
             parsed.load(raw)
             for name, morsel in parsed.items():
-                self.session.cookies.set(name, morsel.value)
+                self.session.cookies.set(name, morsel.value, domain=host, path="/")
         else:
-            self.session.cookies.set(self.COOKIE_NAME, raw)
+            self.session.cookies.set(self.COOKIE_NAME, raw, domain=host, path="/")
 
     def current_cookie(self) -> str:
         return "; ".join(

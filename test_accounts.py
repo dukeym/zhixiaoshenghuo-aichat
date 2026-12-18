@@ -91,6 +91,17 @@ class ChatAPITest(unittest.TestCase):
         api = ChatAPI({"id": "x", "cookie": "acw_tc=FULL123"})
         self.assertEqual(api.session.cookies.get("acw_tc"), "FULL123")
 
+    def test_preloaded_cookie_matches_server_domain_so_set_cookie_replaces_it(self):
+        api = ChatAPI({"id": "x", "cookie": "OLDVALUE"})
+        cookies = list(api.session.cookies)
+        self.assertEqual(len(cookies), 1)
+        self.assertEqual(cookies[0].domain, "zhixiaoshenghuo.com")
+        self.assertEqual(cookies[0].path, "/")
+        # 服务端下发同一 domain/path 的 Set-Cookie 时会替换，而不是并存。
+        api.session.cookies.set("acw_tc", "NEWVALUE", domain="zhixiaoshenghuo.com", path="/")
+        self.assertEqual(api.current_cookie(), "acw_tc=NEWVALUE")
+        self.assertEqual(len(list(api.session.cookies)), 1)
+
     def test_history_uses_account_params_and_persists_new_cookie(self):
         changes = []
         api = ChatAPI(GEGE_ACCOUNT, on_credentials_change=lambda **kw: changes.append(kw))
