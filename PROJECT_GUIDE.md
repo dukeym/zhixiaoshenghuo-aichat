@@ -228,7 +228,7 @@ WEB_ADMIN_SECRET=可选，固定 session 密钥
 
 鉴权：账号密码登录，登录态是 Flask 签名 Cookie（`HttpOnly`、`SameSite=Lax`、7 天），`/api/login` 连续 5 次失败锁定该 IP 5 分钟；页面里的写操作还要带 `X-Web-Client: 1` 头，用来挡跨站表单提交。没设 `WEB_ADMIN_PASSWORD` 时只允许监听回环地址，监听其他地址会拒绝启动。
 
-正式服务器的公网入口是 `https://admin.dukeym.sryze.cc`，由同一个 Cloudflare Tunnel 转发到 `127.0.0.1:8081`（ingress 里第二条 hostname），账号密码在服务器 `.env` 的 `WEB_ADMIN_USER` / `WEB_ADMIN_PASSWORD`。
+正式服务器的公网入口是 `https://zxsh.dukeym.sryze.cc`，由同一个 Cloudflare Tunnel 转发到 `127.0.0.1:8081`（ingress 里第二条 hostname），账号密码在服务器 `.env` 的 `WEB_ADMIN_USER` / `WEB_ADMIN_PASSWORD`。
 
 失败表现和排查：
 
