@@ -357,6 +357,8 @@
   .meter i.warn { background: var(--warn); }
   .meter i.low { background: var(--bad); }
   .pet-meta { color: var(--muted); font-size: 12px; line-height: 1.9; }
+  .pet-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pet-actions button:disabled { opacity: .55; cursor: default; }
 
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
   .panel-head {
@@ -1910,9 +1912,15 @@ function renderPet(pet) {
     <div class="panel">
       <div class="pet-hero" style="padding:15px">
         <div class="pet-avatar">${emoji}</div>
-        <div>
+        <div style="flex:1;min-width:180px">
           <div class="pet-name">${esc(pet.name)}<span class="pet-tag">Lv.${pet.level} ${esc(pet.title)}</span></div>
           <div class="pet-sub">${esc(pet.kind)} · 陪伴 ${pet.age_days} 天 · 最近活动 ${esc(shortTime(pet.updated_at))}</div>
+        </div>
+        <div class="pet-actions">
+          <button class="ghost" data-pet-action="feed">喂食 -5</button>
+          <button class="ghost" data-pet-action="play">玩耍</button>
+          <button class="ghost" data-pet-action="work">打工</button>
+          <button class="ghost" data-pet-action="sign">签到</button>
         </div>
       </div>
     </div>
@@ -1961,6 +1969,25 @@ async function loadPet() {
     }
   }
 }
+
+$("pet-body").addEventListener("click", async (event) => {
+  const btn = event.target.closest("[data-pet-action]");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const data = await api("/api/pet/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: btn.dataset.petAction }),
+    });
+    toast(data.message || "操作完成");
+    renderPet(data.pet);
+  } catch (err) {
+    if (err.message !== "unauthorized") toast("操作失败：" + err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 $("pet-refresh").addEventListener("click", loadPet);
 

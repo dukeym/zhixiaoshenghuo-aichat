@@ -90,6 +90,7 @@ GUEST_BLOCKED_PATHS = {
     "/api/pairs/delete",
     "/api/relay-log",
     "/api/pet",
+    "/api/pet/action",
 }
 UNBOUND_ACCOUNT = {"id": "", "name": "未绑定班牌", "role": "访客账号"}
 
@@ -725,6 +726,28 @@ def create_app(service=None, database=None, username=None, password=None, termin
             return jsonify({"ok": True, "pet": pet_service().snapshot()})
         except Exception as exc:  # noqa: BLE001 - 读库失败要把原因显示在页面上
             return jsonify({"ok": False, "error": f"读取宠物数据失败：{exc}"}), 500
+
+    PET_ACTIONS = {
+        "feed": "/pet feed",
+        "play": "/pet play",
+        "work": "/pet work",
+        "sign": "/pet sign",
+    }
+
+    @app.post("/api/pet/action")
+    def pet_action():
+        payload = request.get_json(silent=True) or {}
+        action = str(payload.get("action", "")).strip().lower()
+        command = PET_ACTIONS.get(action)
+        if not command:
+            return jsonify({"ok": False, "error": "不支持的宠物操作"}), 400
+        try:
+            service = pet_service()
+            # 直接复用班牌上的同一套命令逻辑，网页和班牌玩的是同一只宠物
+            message = service.handle(command) or "操作完成"
+            return jsonify({"ok": True, "message": message, "pet": service.snapshot()})
+        except Exception as exc:  # noqa: BLE001
+            return jsonify({"ok": False, "error": f"操作失败：{exc}"}), 500
 
     return app
 

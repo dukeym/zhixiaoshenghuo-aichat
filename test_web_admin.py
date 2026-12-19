@@ -1,5 +1,7 @@
+import sqlite3
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 import config
@@ -356,6 +358,55 @@ class PetStatusPageTest(unittest.TestCase):
         self.assertEqual(data["hunger"], 80)
         self.assertEqual(len(data["tasks"]), 1)
         self.assertEqual(data["tasks"][0]["task_type"], "提醒")
+
+    def _pin_daily_event(self):
+        """把今天的每日随机事件标记掉，免得 +12 金币之类干扰断言。"""
+        with sqlite3.connect(pet.PET_DB_PATH) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO pet_meta(key, value) VALUES('event_date', ?)",
+                (datetime.now().date().isoformat(),),
+            )
+
+    def test_action_rejects_unknown(self):
+        self.login()
+        response = self.client.post(
+            "/api/pet/action", json={"action": "dance"}, headers=CLIENT_HEADER
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.get_json()["ok"])
+
+    def test_action_guest_forbidden(self):
+        web_auth.UserStore(self.db.db_path).ensure(
+            "guest3", "guest-pass", role=web_auth.ROLE_GUEST
+        )
+        self.assertEqual(self.login("guest3", "guest-pass").status_code, 200)
+        response = self.client.post(
+            "/api/pet/action", json={"action": "feed"}, headers=CLIENT_HEADER
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_action_feed_updates_state(self):
+        self.pet_service.handle("/pet 猫")
+        self._pin_daily_event()
+        self.login()
+        data = self.client.post(
+            "/api/pet/action", json={"action": "feed"}, headers=CLIENT_HEADER
+        ).get_json()
+        self.assertTrue(data["ok"])
+        self.assertIn("金币", data["message"])
+        self.assertEqual(data["pet"]["coins"], 45)
+        self.assertEqual(data["pet"]["hunger"], 100)
+
+    def test_action_sign_gives_coins(self):
+        self.pet_service.handle("/pet 猫")
+        self._pin_daily_event()
+        self.login()
+        data = self.client.post(
+            "/api/pet/action", json={"action": "sign"}, headers=CLIENT_HEADER
+        ).get_json()
+        self.assertTrue(data["ok"])
+        self.assertIn("签到", data["message"])
+        self.assertEqual(data["pet"]["coins"], 60)
 
     def test_page_has_pet_view(self):
         body = self.client.get("/").get_data(as_text=True)

@@ -424,7 +424,11 @@ class RelayService:
             return self._relay(account_id, others[0], body, msg_uid)
 
         if not rest:
-            return RelayOutcome(True, "要发什么？格式：#dym 内容")
+            if not partners:
+                return RelayOutcome(
+                    True, "还没有互聊对象，先在控制台「班牌互聊」里配一条", ok=False
+                )
+            return RelayOutcome(True, "要发什么？格式：#短名 内容", ok=False)
         target = self._resolve(account_id, head)
         if isinstance(target, RelayOutcome):
             return target
