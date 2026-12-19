@@ -50,8 +50,12 @@ class WebTerminalTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         return response.get_json()["id"]
 
-    def read_stream_until(self, session_id, marker, offset=0, timeout=6.0):
-        """读取 SSE 流直到出现 marker，返回 (解码后的文本, 最后事件 id)。"""
+    def read_stream_until(self, session_id, marker, offset=0, timeout=6.0, min_count=1):
+        """读取 SSE 流直到 marker 出现 min_count 次，返回 (解码后的文本, 最后事件 id)。
+
+        终端会先把命令本身回显一遍再输出结果，只看「出现过一次」会在结果还没落库时就断开，
+        所以这个用例要求看到 2 次（回显 + 输出）再停。
+        """
         response = self.client.get(
             f"/api/ssh/stream?id={session_id}&offset={offset}", buffered=False
         )
@@ -84,7 +88,7 @@ class WebTerminalTest(unittest.TestCase):
                         last_id = event_id
                     if data:
                         text += base64.b64decode(data).decode("utf-8", "replace")
-                if marker in text:
+                if text.count(marker) >= min_count:
                     break
         finally:
             try:
@@ -127,7 +131,7 @@ class WebTerminalTest(unittest.TestCase):
             self.post("/api/ssh/input", {"id": session_id, "data": "echo __TERM_HELLO__\r"}).status_code,
             200,
         )
-        text, first_offset = self.read_stream_until(session_id, "__TERM_HELLO__")
+        text, first_offset = self.read_stream_until(session_id, "__TERM_HELLO__", min_count=2)
         self.assertIn("__TERM_HELLO__", text)
         self.assertTrue(first_offset.isdigit())
 
