@@ -41,3 +41,10 @@ chat_bot.db
 chat_bot.db-journal
 chat_bot.db-wal
 chat_bot.db-shm
+
+# 学考：档案/缓存/验证码截图/备份，都不入库
+xuekao_profiles.json
+xuekao_cache.json
+.xuekao_cookies.json
+captcha_seed.png
+board_relay.py.bak-*

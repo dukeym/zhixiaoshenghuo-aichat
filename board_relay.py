@@ -21,12 +21,16 @@
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from chat_accounts import DEFAULT_ACCOUNT_ID, DEFAULT_DB, AccountStore
+
+import qitian_score
+import xuekao_score
 
 logger = logging.getLogger("board_relay")
 
@@ -48,7 +52,13 @@ HELP_TEXT = (
     "#dym 内容：指定短名单条转发（可选）\n"
     "##pair dym：进入连续互聊，普通消息也转\n"
     "##off：退出连续互聊\n"
-    "##status：看当前状态"
+    "##status：看当前状态\n"
+    "##qitian：看最新成绩（同 ##qitian list）\n"
+    "##qitian all：全部场次\n"
+    "##qitian now：不刷新看缓存\n"
+    "/xuekao dym：查某人的河北学考成绩（dym 换成短名）\n"
+    "/xuekao new：录入准考证号,姓名,身份证号\n"
+    "/xuekao list：看已录入的人"
 )
 
 
@@ -332,6 +342,21 @@ class RelayService:
 
         lower = content.lower()
 
+        # 0.0) /xuekao new 之后紧接着的一条「准考证号,姓名,身份证号」
+        pending = xuekao_score.take_pending(account_id, content)
+        if pending:
+            return RelayOutcome(True, pending)
+
+        # 0.1) 学考：/xuekao dym、/xuekao new、##xuekao 都认（必须在 ## 之前）
+        if lower.startswith("/xuekao") or lower.startswith("##xuekao"):
+            args = re.sub(r"^(/|##)xuekao", "", content, flags=re.I).strip()
+            return self._handle_xuekao(account_id, args, source)
+
+        # 0) 成绩查询：/qitian list 与 ##qitian list 都认（会被 ## 分支吃掉，所以放最前）
+        if lower.startswith("/qitian") or lower.startswith("##qitian"):
+            _, _, args = lower.replace("/qitian", "##qitian", 1).partition(" ")
+            return self._handle_qitian(args.strip())
+
         # 1) ## 命令（必须放在 # 单条之前，前缀优先）
         if lower.startswith("##"):
             return self._handle_command(account_id, content, lower)
@@ -378,6 +403,24 @@ class RelayService:
             return RelayOutcome(True, HELP_TEXT)
 
         return RelayOutcome(True, HELP_TEXT)
+
+    def _handle_xuekao(self, account_id: str, args: str, source: dict) -> RelayOutcome:
+        """/xuekao <短名|new|list> —— 河北省学考成绩"""
+        try:
+            alias = (source or {}).get("alias") or ""
+            return RelayOutcome(True, xuekao_score.handle(account_id, args, alias))
+        except Exception as e:  # 学考查询挂了不能把互聊带崩
+            logger.exception("[xuekao] 处理失败")
+            return RelayOutcome(True, "学考查询失败：%s" % e, ok=False)
+
+
+    def _handle_qitian(self, args: str) -> RelayOutcome:
+        """/qitian list —— 刷两遍再看最新成绩"""
+        try:
+            return RelayOutcome(True, qitian_score.handle(args))
+        except Exception as e:  # 成绩服挂了不能把互聊带崩
+            logger.exception("[qitian] 处理失败")
+            return RelayOutcome(True, "成绩查询失败：%s" % e, ok=False)
 
     def _start_pair(self, account_id: str, alias: str) -> RelayOutcome:
         target = self._resolve(account_id, alias)
