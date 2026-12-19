@@ -485,9 +485,10 @@ class RelayService:
             return RelayOutcome(True)
 
         source = self.accounts.get(account_id) or {}
-        label = source.get("alias") or source.get("name") or account_id
-        # 班牌上显示的是对方亲属账号的昵称，正文补一个来源，学生才知道是谁发的
-        body = f"{label}: {text}"
+        name = source.get("name") or source.get("alias") or account_id
+        # 班牌上第一行「【谁】时间」，第二行才是正文，学生一眼看出是谁、什么时候发的
+        stamp = time.strftime("%m-%d %H:%M")
+        body = f"【{name}】{stamp}\n{text}"
 
         sender = self.senders.get(target["id"])
         try:
