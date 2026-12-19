@@ -17,7 +17,8 @@ COMMANDS = {
     "/switch chat xiaomimimo": "聊天切换到小米 MiMo",
     "/switch chat kimi": "聊天切换到 Kimi",
     "/switch search kimi_basic": "搜索切换到 Kimi Basic",
-    "/switch search kimi_pro": "搜索切换到 Kimi Pro",
+    "/switch search kimi_pro": "搜索切换到 Kimi Pro（Kimi 专业搜索）",
+    "/switch search exa": "搜索切换到 Exa（语义搜索，海外 API）",
     "/clear memory chat": "清除聊天长期记忆摘要",
     "/clear memory pet": "删除电子宠物及其所有数据",
     "/pet": "进入电子宠物模式或查看宠物状态",
@@ -95,7 +96,7 @@ MODULE_HELP = {
     "/model help": (
         "/model：查看当前聊天和搜索模型。\n"
         "/switch chat deepseek\n/switch chat xiaomimimo\n/switch chat kimi\n"
-        "/switch search kimi_basic\n/switch search kimi_pro"
+        "/switch search kimi_basic\n/switch search kimi_pro\n/switch search exa"
     ),
     "/stats help": "/stats：查看聊天消息数量和电子宠物统计。",
     "/nba help": NBAService.help(),
@@ -130,9 +131,11 @@ class AIService:
             "active_search_provider",
             config.SEARCH_PROVIDER,
         )
-        if saved_search_provider in {"kimi_basic", "kimi_pro"}:
+        if saved_search_provider in {"kimi_basic", "kimi_pro", "exa"}:
             if saved_search_provider.startswith("kimi") and not config.MOONSHOT_API_KEY:
                 print("恢复 Kimi 搜索失败：缺少 MOONSHOT_API_KEY，继续使用当前搜索服务")
+            elif saved_search_provider == "exa" and not config.EXA_API_KEY:
+                print("恢复 Exa 搜索失败：缺少 EXA_API_KEY，继续使用当前搜索服务")
             else:
                 config.SEARCH_PROVIDER = saved_search_provider
 
@@ -362,12 +365,15 @@ class AIService:
                 "basic": "kimi_basic",
                 "kimi_pro": "kimi_pro",
                 "pro": "kimi_pro",
+                "exa": "exa",
             }
             if target not in aliases:
-                return "搜索模型可选：kimi_basic、kimi_pro"
+                return "搜索模型可选：kimi_basic、kimi_pro、exa"
             selected = aliases[target]
             if selected.startswith("kimi") and not config.MOONSHOT_API_KEY:
                 return "搜索模型切换失败：缺少 MOONSHOT_API_KEY"
+            if selected == "exa" and not config.EXA_API_KEY:
+                return "搜索模型切换失败：缺少 EXA_API_KEY"
             config.SEARCH_PROVIDER = selected
             self.db.save_setting("active_search_provider", selected)
             return f"已切换搜索模型：{selected}。"

@@ -42,6 +42,7 @@ CHAT_PROVIDERS = {
 SEARCH_PROVIDERS = {
     "kimi_basic": "Kimi Basic",
     "kimi_pro": "Kimi Pro",
+    "exa": "Exa",
 }
 
 

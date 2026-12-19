@@ -84,6 +84,23 @@ KIMI_MODEL=kimi-k3
 
 Kimi Key 只放在本机 `.env`，不能写入代码、README 或 Git。搜索默认使用 Kimi Basic，运行期间可用 `/switch search kimi_basic` 或 `/switch search kimi_pro` 切换；选择会保存到 SQLite 设置中，重启后恢复。
 
+### 4.1 Exa 语义搜索（2026-12 新增）
+
+除 Kimi 外还接了一个搜索源 Exa（自有索引 + 语义检索，一次请求直接带回正文）：
+
+```env
+EXA_API_KEY=exa_sk_...
+EXA_SEARCH_TYPE=auto          # lite / auto，auto 准但贵一点
+SEARCH_PROVIDER=exa           # 主搜索源
+SEARCH_FALLBACK_PROVIDER=kimi_pro   # 主源没结果时自动兜底
+```
+
+- 端到端 `/search`、`/price` 等走 `WebSearch._dispatch_search()`，`kimi_basic / kimi_pro / exa` 三个源共用同一套输出格式（序号 / 日期 / 摘要 / 来源），可以 `/switch search exa` 热切。
+- 主源返回空（没 key、挂了、查空）时自动用 `SEARCH_FALLBACK_PROVIDER` 再查一次，避免「搜不到」。
+- 实测（2026-12-19，同一组问题）：Exa 在「有唯一答案」的事实类查询上更快更准（邯郸天气 1.2s vs 3.6s、寒假通知 1.6s vs 7.5s、DeepSeek 价格 1.4s vs 3.7s），Kimi 在中文社区长尾内容（CSDN 一类）覆盖更广。Exa 走海外 API，手机 Termux 出口经代理反而更快（约 0.9s）。
+- **天气类查询不走搜索**：`maybe_search()` 里先判 `_looks_like_weather()`，命中就调本地 `weather.py`（Open-Meteo，摄氏、中文、直接给数值），失败才回落搜索——避免搜索源吐华氏度/英文天气站。
+
+
 ## 5. 微信通知 Webhook
 
 当前公网地址：
@@ -223,6 +240,8 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 - `owner` 对应登录账号：管理员能看到全部班牌账号，访客只能看到 `owner` 是自己的（现在 `jbx` 名下没有，所以看到空列表）。
 - `bot.py` 启动时按 `chat_accounts` 里所有 `enabled=1` 的账号各建一个 `MessageProcessor + MessageAssembler`，每轮依次轮询并分别回复；`messages.account_id` 和 `conversation_memory.memory_key` 按账号隔离上下文。每日天气、定时任务、ntfy 转发和微信 Webhook 仍走 `default` 主账号。
 - 控制台「消息记录」和概览统计按当前选中的班牌账号过滤（`/api/accounts/select` 切换）。
+- 现在线上三个班牌账号：`default`（杜酉莫家长）、`duyoumo_gege`（杜酉莫哥哥，短名 `dym`）、`jbx`（冀秉轩家长，短名 `jbx`，同学 `冀秉轩` / student `3000000001212514076`）。三者同校同 `unit_guid`，但 `default` 与 `duyoumo_gege` 是同一学生的两个家长账号，互聊只配 `dym ↔ jbx`。
+- `jbx` 的凭证来自家长手机钉钉的抓包（`1/request.json` 里的 `authorization` + `acw_tc` cookie），`guardian_id=1754604731028`、`student_guid=4cba9b42-...`；上线后第一次启动即「登录接口刷新成功」，说明抓包凭证是活的，后续由 `chat_api.py` 自动续期。
 
 Cookie 自动刷新（`chat_api.py`）：抓包里的登录接口 `POST /main/ding/V4LoginByDingUserId` 只需要 `authorization` 请求头（不变）+ 固定的 `dingUserId`（`guardian_id`）和 `corpId`（`ding_corp_id`），响应头 Set-Cookie 会下发新的 `acw_tc`（`Max-Age=1800`），响应体 token 可能是续期的 authorization。接口返回 103、HTTP 401/403 或非 JSON（登录页 HTML）时自动调它刷新后重试；另外每 `COOKIE_REFRESH_INTERVAL` 秒（默认 1500，25 分钟）主动刷新一次。刷新结果通过回调写回 `chat_accounts.cookie / authorization`，重启后继续有效；`CHAT_COOKIE` 既支持完整的 `acw_tc=xxx`，也兼容只写裸值。
 
@@ -232,7 +251,7 @@ Cookie 自动刷新（`chat_api.py`）：抓包里的登录接口 `POST /main/di
 
 后端 `web_terminal.py` 在控制台进程里用 `pty.openpty()` 起一个 `/bin/bash -l`，效果等同于在这台服务器上 `ssh` 登录，不用额外暴露 22 端口也不用再配 SSH 密码：
 
-- `POST /api/ssh/session` 新建会话（带首次 cols/rows）；最多同时 4 个会话，重复新建要在前端先断开旧会话。
+- `POST /api/ssh/session` 新建会话（带首次 cols/rows）；最多同时 2 个会话，重复新建要在前端先断开旧会话。
 - `POST /api/ssh/input` 写入按键/粘贴内容（单次 ≤64KB）；`POST /api/ssh/resize` 同步窗口大小（TIOCSWINSZ）。
 - `GET /api/ssh/stream?id=...` 是 SSE 输出流：每块输出 base64 后通过 `id:` 标记字节偏移，断线重连带 `Last-Event-ID`/`offset` 可续传最近 256KB；每 15 秒发 `: ping` 心跳，最后一个 `event: closed` 表示 shell 退出。
 - `POST /api/ssh/close` 手动结束会话，杀整个进程组；30 分钟无输入自动结束（最多 2 个会话）；浏览器刷新或关页导致 SSE 断开超过 90 秒也会自动清理，刷新顶到会话上限时优先回收已断开的旧会话。
