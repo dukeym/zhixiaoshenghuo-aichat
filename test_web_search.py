@@ -6,6 +6,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 import config
+import web_search
 from web_search import WebSearch
 
 
@@ -158,6 +159,95 @@ class WebSearchFreshnessTest(unittest.TestCase):
             combined = self.search.hot_search("all")
             for title in ("微博A", "百度B", "头条C", "B站D"):
                 self.assertIn(title, combined)
+
+
+class ExaSearchTest(unittest.TestCase):
+    def setUp(self):
+        self.search = WebSearch()
+        for name, value in (
+            ("EXA_API_KEY", "exa-test-key"),
+            ("EXA_SEARCH_TYPE", "auto"),
+            ("SEARCH_MAX_RESULTS", 3),
+            ("SEARCH_SNIPPET_MAX_LENGTH", 100),
+            ("SEARCH_TIMEOUT", 8),
+        ):
+            patcher = mock.patch.object(config, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _response(payload):
+        response = mock.Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = payload
+        return response
+
+    def test_missing_key_returns_empty(self):
+        with mock.patch.object(config, "EXA_API_KEY", ""):
+            self.assertEqual(self.search._exa_search("邯郸天气"), "")
+
+    def test_formats_results_with_date(self):
+        payload = {
+            "results": [
+                {
+                    "title": "邯郸天气",
+                    "url": "https://example.com/weather",
+                    "publishedDate": "2026-12-18T02:00:00Z",
+                    "text": "今日多云，气温 2 到 9 度。",
+                }
+            ]
+        }
+        with mock.patch.object(
+            web_search.requests, "post", return_value=self._response(payload)
+        ) as post:
+            output = self.search._exa_search("邯郸天气")
+
+        self.assertIn("1. 邯郸天气", output)
+        self.assertIn("日期：2026-12-18", output)
+        self.assertIn("摘要：今日多云", output)
+        self.assertIn("来源：https://example.com/weather", output)
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(body["type"], "auto")
+        self.assertGreaterEqual(body["numResults"], 5)
+        self.assertEqual(
+            post.call_args.kwargs["headers"]["x-api-key"], "exa-test-key"
+        )
+        self.assertEqual(post.call_args.args[0], "https://api.exa.ai/search")
+
+    def test_http_error_returns_empty(self):
+        with mock.patch.object(
+            web_search.requests, "post", side_effect=RuntimeError("boom")
+        ):
+            self.assertEqual(self.search._exa_search("邯郸天气"), "")
+
+    def test_routes_to_exa_provider(self):
+        with mock.patch.object(
+            self.search, "_exa_search", return_value="exa 结果"
+        ) as exa:
+            self.assertEqual(self.search._dispatch_search("天气", "exa"), "exa 结果")
+        exa.assert_called_once_with("天气")
+
+    def test_fallback_used_when_primary_empty(self):
+        with mock.patch.object(config, "SEARCH_PROVIDER", "kimi_pro"), \
+             mock.patch.object(config, "SEARCH_FALLBACK_PROVIDER", "exa"), \
+             mock.patch.object(self.search, "_kimi_search", return_value=""), \
+             mock.patch.object(self.search, "_exa_search", return_value="exa 兜底结果") as exa, \
+             mock.patch.object(web_search.runtime_switches, "is_on", return_value=True), \
+             mock.patch.object(web_search.WebSearch, "_looks_like_sports", return_value=False), \
+             mock.patch.object(web_search.WebSearch, "_looks_like_hot_search", return_value=False):
+            self.assertEqual(self.search.maybe_search("邯郸天气"), "exa 兜底结果")
+        exa.assert_called_once()
+
+    def test_no_fallback_when_primary_ok(self):
+        with mock.patch.object(config, "SEARCH_PROVIDER", "kimi_pro"), \
+             mock.patch.object(config, "SEARCH_FALLBACK_PROVIDER", "exa"), \
+             mock.patch.object(self.search, "_kimi_search", return_value="kimi 结果"), \
+             mock.patch.object(self.search, "_exa_search") as exa, \
+             mock.patch.object(web_search.runtime_switches, "is_on", return_value=True), \
+             mock.patch.object(web_search.WebSearch, "_looks_like_sports", return_value=False), \
+             mock.patch.object(web_search.WebSearch, "_looks_like_hot_search", return_value=False):
+            self.assertEqual(self.search.maybe_search("邯郸天气"), "kimi 结果")
+        exa.assert_not_called()
 
 
 if __name__ == "__main__":

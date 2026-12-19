@@ -72,10 +72,85 @@ class WebSearch:
             if hot_result:
                 return hot_result
 
-        if config.SEARCH_PROVIDER in {"kimi_basic", "kimi_pro"}:
-            return self._kimi_search(query, config.SEARCH_PROVIDER)
-        print(f"暂不支持搜索服务: {config.SEARCH_PROVIDER}")
+        result = self._dispatch_search(query, config.SEARCH_PROVIDER)
+        fallback = config.SEARCH_FALLBACK_PROVIDER
+        if not result and fallback and fallback != config.SEARCH_PROVIDER:
+            # 主搜索源没结果（挂了、没 key、查空）时换兜底源再试一次
+            result = self._dispatch_search(query, fallback)
+        return result
+
+    def _dispatch_search(self, query: str, provider: str) -> str:
+        if provider in {"kimi_basic", "kimi_pro"}:
+            return self._kimi_search(query, provider)
+        if provider == "exa":
+            return self._exa_search(query)
+        print(f"暂不支持搜索服务: {provider}")
         return ""
+
+    def _exa_search(self, query: str) -> str:
+        """Exa 语义搜索：自有索引，一次请求直接带回正文片段。
+
+        文档：https://exa.ai/docs/reference/search
+        """
+        if not config.EXA_API_KEY:
+            print("未配置 EXA_API_KEY，跳过 Exa 搜索")
+            return ""
+        try:
+            response = requests.post(
+                "https://api.exa.ai/search",
+                headers={
+                    "x-api-key": config.EXA_API_KEY,
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "query": self._build_query(query),
+                    "type": config.EXA_SEARCH_TYPE,
+                    "numResults": min(max(int(config.SEARCH_MAX_RESULTS), 5), 20),
+                    "contents": {
+                        "text": {
+                            "maxCharacters": config.SEARCH_SNIPPET_MAX_LENGTH * 4
+                        }
+                    },
+                },
+                timeout=max(config.SEARCH_TIMEOUT + 10, 20),
+            )
+            response.raise_for_status()
+            results = response.json().get("results", []) or []
+        except Exception as exc:
+            print(f"Exa 搜索失败，继续使用本地知识: {exc}")
+            return ""
+
+        items = []
+        for idx, item in enumerate(results):
+            title = self._clean(item.get("title", ""))
+            snippet = self._clean(item.get("text", ""))[
+                : config.SEARCH_SNIPPET_MAX_LENGTH
+            ]
+            url = self._clean(item.get("url", ""))
+            if not (title and (snippet or url)):
+                continue
+            # Exa 的发布日期字段是 publishedDate，转成内部统一字段名再解析
+            if item.get("publishedDate"):
+                item = {**item, "published_at": item["publishedDate"]}
+            pub_date = self._extract_date(item, title, snippet)
+            items.append((pub_date, idx, title, snippet, url))
+
+        if self._needs_freshness(query) and not EXPLICIT_YEAR_RE.search(query):
+            items.sort(key=lambda row: (row[0] != "", row[0], -row[1]), reverse=True)
+
+        lines = []
+        for index, (pub_date, _idx, title, snippet, url) in enumerate(
+            items[: config.SEARCH_MAX_RESULTS], start=1
+        ):
+            parts = [f"{index}. {title}"]
+            if pub_date:
+                parts.append(f"日期：{pub_date}")
+            if snippet:
+                parts.append(f"摘要：{snippet}")
+            if url:
+                parts.append(f"来源：{url}")
+            lines.append("\n".join(parts))
+        return "\n\n".join(lines)
 
     def _call_kimi(self, endpoint: str, payload: dict) -> list[dict]:
         response = requests.post(

@@ -139,6 +139,12 @@ SEARCH_SNIPPET_MAX_LENGTH = int(
     os.getenv("SEARCH_SNIPPET_MAX_LENGTH", "300")
 )
 
+# Exa（语义搜索，海外 API）：SEARCH_PROVIDER=exa 时启用
+EXA_API_KEY = os.getenv("EXA_API_KEY", "")
+EXA_SEARCH_TYPE = os.getenv("EXA_SEARCH_TYPE", "auto").lower()
+# 主搜索源失败时的兜底源（如 exa），留空表示不兜底
+SEARCH_FALLBACK_PROVIDER = os.getenv("SEARCH_FALLBACK_PROVIDER", "").lower()
+
 WEB_ADMIN_ENABLED = (
     os.getenv("WEB_ADMIN_ENABLED", "true").lower() == "true"
 )
