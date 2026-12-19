@@ -44,9 +44,9 @@ OFF_COMMANDS = {"##off", "##end", "##stop", "##退出", "##停止"}
 STATUS_COMMANDS = {"##status", "##状态"}
 HELP_TEXT = (
     "互聊用法：\n"
-    "#内容：直接发给对方（双人模式）\n"
-    "#dym 内容：指定短名单条转发\n"
-    "##pair dym：进入连续互聊\n"
+    "#内容：直接发给对方（配好对就够，不用带名字）\n"
+    "#dym 内容：指定短名单条转发（可选）\n"
+    "##pair dym：进入连续互聊，普通消息也转\n"
     "##off：退出连续互聊\n"
     "##status：看当前状态"
 )
@@ -263,6 +263,21 @@ class RelayStore:
             ).fetchone()
         return row is not None
 
+    def paired_accounts(self, account_id: str) -> list[str]:
+        """这个账号配了谁（只看启用的配对），用来支持「两个人都 # 直接发」的双人模式。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT account_a, account_b FROM chat_pairs "
+                "WHERE enabled = 1 AND (account_a = ? OR account_b = ?)",
+                (str(account_id), str(account_id)),
+            ).fetchall()
+        partners: list[str] = []
+        for row in rows:
+            other = row["account_b"] if row["account_a"] == account_id else row["account_a"]
+            if other not in partners:
+                partners.append(other)
+        return partners
+
     def list_relay_recent(self, limit: int = 50) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -350,7 +365,7 @@ class RelayService:
                 target = self.accounts.get(target_id) or {}
                 label = target.get("alias") or target.get("name") or target_id
                 return RelayOutcome(True, f"正在和 {label} 连续互聊，发 ##off 退出")
-            return RelayOutcome(True, "当前没有连续互聊，发 ##pair dym 开启")
+            return RelayOutcome(True, "当前没有连续互聊；单条转发直接发 # 内容就行")
 
         if head in PAIR_COMMANDS:
             if rest:
@@ -384,15 +399,22 @@ class RelayService:
         rest = rest.strip()
 
         # 先按显式短名/账号 id 匹配，兼容 #dym 内容、#dym、#自己 等用法
-        matched = self.accounts.find_by_alias(head)
+        matched = self.accounts.find_by_alias(head) if head else None
         if matched:
             if matched["id"] == account_id:
                 return RelayOutcome(True, "不能发给自己", ok=False)
             if not rest:
-                return RelayOutcome(True, "要发什么？格式：#内容 或 #短名 内容")
+                return RelayOutcome(True, "要发什么？格式：#内容（直接发）")
             return self._relay(account_id, matched, rest, msg_uid)
 
-        # 只有两个启用账号时，只要以 # 开头就直接把整段内容转给另一个人
+        # 双人模式：配对表里只配了一个人时，# 后面整段内容直接转给对方，不用带短名
+        partners = self.store.paired_accounts(account_id)
+        if len(partners) == 1:
+            partner = self.accounts.get(partners[0])
+            if partner:
+                return self._relay(account_id, partner, body, msg_uid)
+
+        # 没有配对时，退回「只有两个启用账号」的老逻辑
         others = [
             acc
             for acc in self.accounts.list_accounts(enabled_only=True)

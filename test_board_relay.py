@@ -82,6 +82,26 @@ class SingleRelayTest(RelayTestBase):
         self.assertTrue(outcome.ok)
         self.assertEqual(self.sender_jbx.sent, ["dym: hello world 你好"])
 
+    def test_hash_direct_when_paired_even_with_extra_accounts(self):
+        # 线上场景：default 账号还启用着，但 dym 只配了 jbx，#内容 仍应直接转给 jbx
+        self.store.add_pair("acc_dym", "acc_jbx")
+        outcome = self.service.handle("acc_dym", "#今天考试加油", "m1d")
+        self.assertTrue(outcome.handled)
+        self.assertTrue(outcome.ok)
+        self.assertEqual(self.sender_jbx.sent, ["dym: 今天考试加油"])
+
+    def test_hash_direct_both_directions_when_paired(self):
+        self.store.add_pair("acc_dym", "acc_jbx")
+        self.service.handle("acc_jbx", "#收到 我下课回你", "m1e")
+        self.assertEqual(self.sender_dym.sent, ["jbx: 收到 我下课回你"])
+
+    def test_hash_direct_prefers_pair_over_other_accounts(self):
+        # 配了 jbx 之后，即使有多余启用账号，也不该乱投
+        make_account(self.accounts, "acc_x", "xxx")
+        self.store.add_pair("acc_dym", "acc_jbx")
+        self.service.handle("acc_dym", "#只发给你", "m1f")
+        self.assertEqual(self.sender_jbx.sent, ["dym: 只发给你"])
+
     def test_hash_only_shows_help(self):
         outcome = self.service.handle("acc_dym", "#", "m1c")
         self.assertTrue(outcome.handled)
