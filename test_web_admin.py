@@ -3,8 +3,10 @@ import unittest
 from pathlib import Path
 
 import config
+import pet
 import runtime_switches
 import web_admin
+import web_auth
 from database import Database
 
 
@@ -296,6 +298,70 @@ class WebAdminTest(unittest.TestCase):
         self.assertIn('id="pw-new"', body)
         self.assertIn("body.guest", body)
         self.assertIn('id="acc-board"', body)
+
+
+
+class PetStatusPageTest(unittest.TestCase):
+    """宠物状态页：管理员能看，访客看不到，没宠物时给引导。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = Database(Path(self.temp.name) / "test.db")
+        runtime_switches.setup(self.db)
+        # 宠物库指到临时目录，别写进仓库根目录
+        self._old_pet_db = pet.PET_DB_PATH
+        pet.PET_DB_PATH = Path(self.temp.name) / "pet.db"
+        self.addCleanup(lambda: setattr(pet, "PET_DB_PATH", self._old_pet_db))
+        self.pet_service = pet.PetService()
+        self.app = web_admin.create_app(
+            service=None, database=self.db, username=USER, password=PASSWORD
+        )
+        self.client = self.app.test_client()
+
+    def login(self, username=USER, password=PASSWORD):
+        return self.client.post(
+            "/api/login", json={"username": username, "password": password}
+        )
+
+    def test_requires_login(self):
+        response = self.client.get("/api/pet")
+        self.assertEqual(response.status_code, 401)
+        self.assertTrue(response.get_json()["login"])
+
+    def test_guest_forbidden(self):
+        web_auth.UserStore(self.db.db_path).ensure(
+            "guest2", "guest-pass", role=web_auth.ROLE_GUEST
+        )
+        self.assertEqual(self.login("guest2", "guest-pass").status_code, 200)
+        self.assertEqual(self.client.get("/api/pet").status_code, 403)
+
+    def test_empty_state(self):
+        self.login()
+        data = self.client.get("/api/pet").get_json()
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["pet"]["has_pet"])
+
+    def test_snapshot_with_pet(self):
+        self.pet_service.handle("/pet 猫")
+        self.pet_service.add_reminder("18:30 记得喂宠物")
+        self.login()
+        data = self.client.get("/api/pet").get_json()["pet"]
+        self.assertTrue(data["has_pet"])
+        self.assertEqual(data["name"], "猫")
+        self.assertEqual(data["kind"], "猫咪")
+        self.assertEqual(data["level"], 1)
+        self.assertEqual(data["exp_next"], 50)
+        self.assertEqual(data["coins"], 50)
+        self.assertEqual(data["hunger"], 80)
+        self.assertEqual(len(data["tasks"]), 1)
+        self.assertEqual(data["tasks"][0]["task_type"], "提醒")
+
+    def test_page_has_pet_view(self):
+        body = self.client.get("/").get_data(as_text=True)
+        self.assertIn('data-view="pet"', body)
+        self.assertIn('id="pet-body"', body)
+        self.assertIn("async function loadPet", body)
 
 
 if __name__ == "__main__":

@@ -320,6 +320,44 @@
   .card .v.ok { color: var(--ok); }
   .card .v.bad { color: var(--bad); }
 
+  /* ---------- 宠物状态 ---------- */
+  .pet-hero { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .pet-avatar {
+    width: 54px; height: 54px; flex: 0 0 auto;
+    display: grid; place-items: center;
+    border-radius: 16px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    font-size: 26px;
+  }
+  .pet-name { font-size: 17px; font-weight: 600; }
+  .pet-sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .pet-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--accent-text);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+  }
+  .meter-row {
+    display: grid;
+    grid-template-columns: 46px 1fr 40px;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 0;
+    font-size: 13px;
+  }
+  .meter-row .num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meter { height: 8px; border-radius: 99px; background: var(--panel-2); overflow: hidden; }
+  .meter i { display: block; height: 100%; border-radius: 99px; background: var(--ok); transition: width .3s ease; }
+  .meter i.warn { background: var(--warn); }
+  .meter i.low { background: var(--bad); }
+  .pet-meta { color: var(--muted); font-size: 12px; line-height: 1.9; }
+
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
   .panel-head {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -621,6 +659,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 9 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>
       运行日志
     </a>
+    <a class="nav-item admin-only" data-view="pet" href="#/pet">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="9.5" r="1.7"/><circle cx="11" cy="7" r="1.7"/><circle cx="15.5" cy="8" r="1.7"/><path d="M13.4 11.2c2.4 0 4.8 2.1 4.8 4.3 0 1.5-1.1 2.5-2.5 2.5-1 0-1.6-.4-2.3-.4s-1.3.4-2.3.4c-1.4 0-2.5-1-2.5-2.5 0-2.2 2.4-4.3 4.8-4.3z"/></svg>
+      宠物状态
+    </a>
     <a class="nav-item admin-only" data-view="pairs" href="#/pairs">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12h8"/><path d="M5 8a4 4 0 0 1 4-4h1"/><path d="M19 16a4 4 0 0 1-4 4h-1"/><circle cx="18" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/></svg>
       班牌互聊
@@ -816,6 +858,17 @@
       </div>
     </section>
 
+    <section class="view admin-only" data-view="pet">
+      <div class="view-head">
+        <div>
+          <h2>宠物状态</h2>
+          <p>班牌上领养的那只电子宠物现在什么样</p>
+        </div>
+        <div class="tools"><button class="ghost" id="pet-refresh">刷新</button></div>
+      </div>
+      <div id="pet-body"><div class="empty">加载中…</div></div>
+    </section>
+
     <section class="view admin-only" data-view="terminal">
       <div class="view-head">
         <div>
@@ -901,7 +954,7 @@
 <script src="/assets/terminal/addon-fit.min.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "pairs", "terminal", "account"];
+const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "pet", "pairs", "terminal", "account"];
 const state = { status: null, accounts: [], view: "overview", loggedIn: false,
                 session: null, role: "", mustChange: false };
 let toastTimer = null;
@@ -993,6 +1046,7 @@ function switchView(name) {
   if (narrow()) setDrawer(false);
   if (name === "messages") loadMessages();
   if (name === "log") loadLog();
+  if (name === "pet") loadPet();
   if (name === "pairs") loadPairs();
   if (name === "terminal") enterTerminal();
   if (name === "account") renderAccountView();
@@ -1815,6 +1869,100 @@ async function loadLog() {
     if (stick) el.scrollTop = el.scrollHeight;
   } catch (err) { /* 状态轮询会提示 */ }
 }
+
+/* ---------- 宠物状态 ---------- */
+const PET_EMOJI = { "猫咪": "🐱", "小狗": "🐶", "兔子": "🐰", "小龙": "🐲" };
+const PET_REPEAT = { once: "一次", daily: "每天", weekly: "每周" };
+
+function meterRow(label, value) {
+  const v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+  const cls = v < 25 ? "low" : (v < 55 ? "warn" : "");
+  return `<div class="meter-row"><span>${label}</span>` +
+    `<div class="meter"><i class="${cls}" style="width:${v}%"></i></div>` +
+    `<span class="num">${v}</span></div>`;
+}
+
+function renderPet(pet) {
+  const box = $("pet-body");
+  if (!pet || !pet.has_pet) {
+    box.innerHTML = `<div class="panel"><div class="row"><div class="text">
+      <div class="title">还没有宠物</div>
+      <div class="desc">在班牌上发 <code>/pet 猫</code>、<code>/pet 狗</code>、<code>/pet 兔</code> 或 <code>/pet 龙</code> 就能领养一只。</div>
+    </div></div></div>`;
+    return;
+  }
+  const emoji = PET_EMOJI[pet.kind] || "🐾";
+  const achievements = pet.achievements || [];
+  const tasks = pet.tasks || [];
+  const running = tasks.filter((item) => item.enabled).length;
+  const expPct = Math.min(100, Math.round((pet.exp / Math.max(1, pet.exp_next)) * 100));
+  const taskHtml = tasks.length
+    ? tasks.map((item) => `
+      <div class="row">
+        <div class="text">
+          <div class="title">${esc(item.content)}</div>
+          <div class="desc">${esc(item.remind_at)} · ${esc(PET_REPEAT[item.repeat] || item.repeat)} · ${esc(item.task_type)}${item.enabled ? "" : " · 已暂停"}</div>
+        </div>
+      </div>`).join("")
+    : '<div class="empty">没有待办任务</div>';
+
+  box.innerHTML = `
+    <div class="panel">
+      <div class="pet-hero" style="padding:15px">
+        <div class="pet-avatar">${emoji}</div>
+        <div>
+          <div class="pet-name">${esc(pet.name)}<span class="pet-tag">Lv.${pet.level} ${esc(pet.title)}</span></div>
+          <div class="pet-sub">${esc(pet.kind)} · 陪伴 ${pet.age_days} 天 · 最近活动 ${esc(shortTime(pet.updated_at))}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cards" style="margin-top:14px">
+      <div class="card"><div class="k">金币</div><div class="v">${pet.coins}</div></div>
+      <div class="card"><div class="k">经验</div><div class="v">${pet.exp} / ${pet.exp_next}</div></div>
+      <div class="card"><div class="k">进行中任务</div><div class="v">${running} / ${tasks.length}</div></div>
+      <div class="card"><div class="k">成就</div><div class="v">${achievements.length}</div></div>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-head"><b>身体状态</b></div>
+      <div style="padding:2px 15px 10px">
+        ${meterRow("饥饿", pet.hunger)}
+        ${meterRow("心情", pet.happiness)}
+        ${meterRow("体力", pet.energy)}
+        <div class="meter-row"><span>升级</span><div class="meter"><i style="width:${expPct}%"></i></div><span class="num">${expPct}%</span></div>
+      </div>
+      <div class="pet-meta" style="padding:0 15px 14px">数值每小时自然变化：饥饿 -2、心情 -1、体力 +2，所以长时间不看它会掉状态。</div>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-head"><b>已解锁成就</b></div>
+      <div style="padding:6px 15px 14px">
+        ${achievements.length
+          ? achievements.map((item) => `<span class="pet-tag" style="margin:4px 6px 4px 0">${esc(item)}</span>`).join("")
+          : '<div class="empty">还没解锁成就，多陪陪它</div>'}
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-head"><b>待办任务</b></div>
+      ${taskHtml}
+    </div>`;
+}
+
+async function loadPet() {
+  const box = $("pet-body");
+  try {
+    const data = await api("/api/pet");
+    renderPet(data.pet);
+  } catch (err) {
+    if (err.message !== "unauthorized") {
+      box.innerHTML = `<div class="panel"><div class="empty">加载失败：${esc(err.message)}</div></div>`;
+    }
+  }
+}
+
+$("pet-refresh").addEventListener("click", loadPet);
 
 $("refresh-overview").addEventListener("click", () => { loadStatus(); loadMessages(); });
 $("refresh-messages").addEventListener("click", loadMessages);

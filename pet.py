@@ -384,6 +384,58 @@ class PetService:
         if args in {"off", "退出", "关闭"}:
             return "已退出宠物操作，普通文字会继续交给聊天助手。"
 
+    def snapshot(self):
+        """给网页控制台用的结构化状态：先按时间衰减一次，再连成就和任务一起返回。"""
+        pet = self._get()
+        if not pet:
+            return {"has_pet": False}
+        self._apply_time_decay(pet)
+        pet = self._get()
+        with self._connect() as conn:
+            unlocked = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT achievement FROM pet_achievements ORDER BY unlocked_at"
+                )
+            ]
+            tasks = [
+                {
+                    "id": row[0],
+                    "content": row[1],
+                    "remind_at": row[2],
+                    "repeat": row[3],
+                    "enabled": bool(row[4]),
+                    "task_type": self._task_label(row[5]),
+                }
+                for row in conn.execute(
+                    "SELECT id, content, remind_at, repeat_rule, enabled, task_type "
+                    "FROM pet_reminders WHERE done = 0 ORDER BY enabled DESC, remind_at"
+                )
+            ]
+        try:
+            born = datetime.fromisoformat(pet["created_at"])
+            age_days = max(0, (datetime.now() - born).days)
+        except ValueError:
+            age_days = 0
+        return {
+            "has_pet": True,
+            "name": pet["name"],
+            "kind": pet["kind"],
+            "level": pet["level"],
+            "title": self._title(pet["level"]),
+            "exp": pet["exp"],
+            "exp_next": max(1, pet["level"] * 50),
+            "coins": pet["coins"],
+            "hunger": pet["hunger"],
+            "happiness": pet["happiness"],
+            "energy": pet["energy"],
+            "age_days": age_days,
+            "created_at": pet["created_at"],
+            "updated_at": pet["updated_at"],
+            "achievements": unlocked,
+            "tasks": tasks,
+        }
+
     def _status(self, pet):
         title = self._title(pet["level"])
         return (

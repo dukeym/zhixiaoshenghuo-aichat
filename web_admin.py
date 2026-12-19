@@ -89,6 +89,7 @@ GUEST_BLOCKED_PATHS = {
     "/api/pairs/toggle",
     "/api/pairs/delete",
     "/api/relay-log",
+    "/api/pet",
 }
 UNBOUND_ACCOUNT = {"id": "", "name": "未绑定班牌", "role": "访客账号"}
 
@@ -707,6 +708,23 @@ def create_app(service=None, database=None, username=None, password=None, termin
         except ValueError:
             lines = 120
         return jsonify({"ok": True, "lines": _tail(LOG_PATH, lines)})
+
+    _pet_cache: dict = {}
+
+    def pet_service():
+        """宠物服务按需建一次，避免每个请求都去建表。"""
+        if "svc" not in _pet_cache:
+            import pet as pet_module
+
+            _pet_cache["svc"] = pet_module.PetService()
+        return _pet_cache["svc"]
+
+    @app.get("/api/pet")
+    def pet_status():
+        try:
+            return jsonify({"ok": True, "pet": pet_service().snapshot()})
+        except Exception as exc:  # noqa: BLE001 - 读库失败要把原因显示在页面上
+            return jsonify({"ok": False, "error": f"读取宠物数据失败：{exc}"}), 500
 
     return app
 
