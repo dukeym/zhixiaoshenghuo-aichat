@@ -14,7 +14,15 @@ SEARCH_WORDS = (
     "新闻", "天气", "价格", "票价", "汇率", "比赛", "赛程",
     "比分", "战况", "赛况", "nba", "篮球",
     "政策", "公告", "最近", "实时", "缅甸",
+    "热搜", "热榜", "头条热榜",
 )
+
+HOT_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    )
+}
 
 LOCAL_WORDS = (
     "天气", "学校", "班级", "邯郸", "河北", "附近", "周边", "交通",
@@ -58,6 +66,11 @@ class WebSearch:
             sports_result = self._sports_scores(query)
             if sports_result:
                 return sports_result
+
+        if self._looks_like_hot_search(query):
+            hot_result = self.hot_search(query)
+            if hot_result:
+                return hot_result
 
         if config.SEARCH_PROVIDER in {"kimi_basic", "kimi_pro"}:
             return self._kimi_search(query, config.SEARCH_PROVIDER)
@@ -326,6 +339,130 @@ class WebSearch:
         return any(word in text for word in (
             "nba", "篮球", "比分", "战况", "赛况", "比赛结果",
         ))
+
+    @staticmethod
+    def _looks_like_hot_search(query: str) -> bool:
+        text = query.lower()
+        return any(word in text for word in ("热搜", "热榜"))
+
+    def hot_search(self, query: str = "", limit: int = 8) -> str:
+        """直连免费热搜接口返回实时榜单（微博/百度/头条/B站）。"""
+        text = (query or "").lower()
+        stamp = self._now().strftime("%m-%d %H:%M")
+
+        fetchers = {
+            "weibo": ("微博热搜", self._fetch_weibo_hot),
+            "baidu": ("百度热搜", self._fetch_baidu_hot),
+            "toutiao": ("头条热榜", self._fetch_toutiao_hot),
+            "bilibili": ("B站热搜", self._fetch_bilibili_hot),
+        }
+
+        if any(word in text for word in ("全部", "所有", "各平台", "all")):
+            blocks = []
+            for label, fn in fetchers.values():
+                items = fn(4)
+                if items:
+                    body = "\n".join(f"{i}. {title}" for i, title in enumerate(items, 1))
+                    blocks.append(f"{label}（{stamp}）：\n{body}")
+            return "\n\n".join(blocks)
+
+        preferred = None
+        if any(word in text for word in ("微博", "weibo")):
+            preferred = "weibo"
+        elif any(word in text for word in ("百度", "baidu")):
+            preferred = "baidu"
+        elif any(word in text for word in ("头条", "toutiao")):
+            preferred = "toutiao"
+        elif any(word in text for word in ("b站", "bilibili", "哔哩")):
+            preferred = "bilibili"
+
+        order = (
+            [preferred] + [k for k in fetchers if k != preferred]
+            if preferred
+            else ["weibo", "baidu", "toutiao", "bilibili"]
+        )
+        for key in order:
+            label, fn = fetchers[key]
+            items = fn(limit)
+            if items:
+                body = "\n".join(f"{i}. {title}" for i, title in enumerate(items, 1))
+                return f"{label}（{stamp}）：\n{body}"
+        return ""
+
+    @classmethod
+    def _fetch_weibo_hot(cls, limit: int = 8) -> list[str]:
+        try:
+            r = requests.get(
+                "https://60s.viki.moe/v2/weibo",
+                headers=HOT_HEADERS,
+                timeout=config.SEARCH_TIMEOUT,
+            )
+            r.raise_for_status()
+            data = r.json().get("data") or []
+            return [cls._clean(item.get("title", "")) for item in data[:limit] if item.get("title")]
+        except Exception as exc:
+            print(f"微博热搜获取失败: {exc}")
+            return []
+
+    @classmethod
+    def _fetch_baidu_hot(cls, limit: int = 8) -> list[str]:
+        try:
+            r = requests.get(
+                "https://top.baidu.com/api/board?platform=wise&tab=realtime",
+                headers=HOT_HEADERS,
+                timeout=config.SEARCH_TIMEOUT,
+            )
+            r.raise_for_status()
+            cards = (r.json().get("data") or {}).get("cards") or []
+            items = ((cards[0].get("content") or [{}])[0].get("content") or []) if cards else []
+            titles = []
+            for item in items:
+                if item.get("isTop"):
+                    continue
+                word = cls._clean(item.get("word", ""))
+                if word:
+                    titles.append(word)
+                if len(titles) >= limit:
+                    break
+            return titles
+        except Exception as exc:
+            print(f"百度热搜获取失败: {exc}")
+            return []
+
+    @classmethod
+    def _fetch_toutiao_hot(cls, limit: int = 8) -> list[str]:
+        try:
+            r = requests.get(
+                "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc",
+                headers=HOT_HEADERS,
+                timeout=config.SEARCH_TIMEOUT,
+            )
+            r.raise_for_status()
+            data = r.json().get("data") or []
+            return [cls._clean(item.get("Title", "")) for item in data[:limit] if item.get("Title")]
+        except Exception as exc:
+            print(f"头条热榜获取失败: {exc}")
+            return []
+
+    @classmethod
+    def _fetch_bilibili_hot(cls, limit: int = 8) -> list[str]:
+        try:
+            r = requests.get(
+                "https://api.bilibili.com/x/web-interface/wbi/search/square?limit=10",
+                headers=HOT_HEADERS,
+                timeout=config.SEARCH_TIMEOUT,
+            )
+            r.raise_for_status()
+            trending = ((r.json().get("data") or {}).get("trending") or {}).get("list") or []
+            titles = []
+            for item in trending[:limit]:
+                name = cls._clean(item.get("show_name") or item.get("keyword") or "")
+                if name:
+                    titles.append(name)
+            return titles
+        except Exception as exc:
+            print(f"B站热搜获取失败: {exc}")
+            return []
 
     @staticmethod
     def _sports_scores(query: str = "") -> str:

@@ -136,6 +136,29 @@ class WebSearchFreshnessTest(unittest.TestCase):
         self.assertEqual(captured["endpoint"], "search")
         self.assertNotIn("time_window", captured["payload"])
 
+    def test_hot_search_uses_preferred_platform_and_falls_back(self):
+        with mock.patch.object(WebSearch, "_now", return_value=FIXED_NOW), \
+             mock.patch.object(WebSearch, "_fetch_weibo_hot", return_value=[]), \
+             mock.patch.object(WebSearch, "_fetch_baidu_hot", return_value=["百度热点1", "百度热点2"]):
+            output = self.search.hot_search("查一下最近热搜")
+        self.assertIn("百度热搜（12-19 09:10）", output)
+        self.assertIn("1. 百度热点1", output)
+        self.assertIn("2. 百度热点2", output)
+
+    def test_hot_search_bilibili_and_all(self):
+        with mock.patch.object(WebSearch, "_now", return_value=FIXED_NOW), \
+             mock.patch.object(WebSearch, "_fetch_weibo_hot", return_value=["微博A"]), \
+             mock.patch.object(WebSearch, "_fetch_baidu_hot", return_value=["百度B"]), \
+             mock.patch.object(WebSearch, "_fetch_toutiao_hot", return_value=["头条C"]), \
+             mock.patch.object(WebSearch, "_fetch_bilibili_hot", return_value=["B站D"]):
+            single = self.search.hot_search("b站热搜")
+            self.assertIn("B站热搜", single)
+            self.assertIn("1. B站D", single)
+
+            combined = self.search.hot_search("all")
+            for title in ("微博A", "百度B", "头条C", "B站D"):
+                self.assertIn(title, combined)
+
 
 if __name__ == "__main__":
     unittest.main()

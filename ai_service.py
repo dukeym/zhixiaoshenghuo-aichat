@@ -32,6 +32,7 @@ COMMANDS = {
     "/pet achievements": "查看宠物成就",
     "/today": "查看今天日期",
     "/search 内容": "强制联网搜索指定内容",
+    "/hot": "查看实时热搜（支持微博/百度/头条/B站/all）",
     "/weather": "查询邯郸今天和明天天气",
     "/weather day 7": "查询未来 7 天天气",
     "/weather date 11.22": "查询指定日期天气",
@@ -83,6 +84,13 @@ MODULE_HELP = {
         "消息正文会自动按 150 字限制拆分。"
     ),
     "/search help": "/search 内容：强制联网搜索指定内容。",
+    "/hot help": (
+        "实时热搜命令：\n"
+        "/hot：查看微博实时热搜（失败自动切百度/头条/B站）\n"
+        "/hot 百度、/hot 头条、/hot b站：指定平台热搜\n"
+        "/hot all：同时查看各平台前 4 条\n"
+        "也可以直接说“查一下最近热搜”“百度热搜”。"
+    ),
     "/price help": "/price 内容：搜索商品或服务的当前价格。",
     "/model help": (
         "/model：查看当前聊天和搜索模型。\n"
@@ -139,7 +147,7 @@ class AIService:
             if target:
                 return MODULE_HELP.get(
                     f"/{target} help",
-                    "没有这个模块的帮助。可用：task、weather、m、mset、search、price、model、stats、pet。",
+                    "没有这个模块的帮助。可用：task、weather、m、mset、search、hot、price、model、stats、pet。",
                 )
             lines = ["可用命令（输入对应的 help 查看详细用法）："]
             lines.extend(
@@ -232,6 +240,11 @@ class AIService:
                 return "用法：/price 商品或服务名称"
             result = self.search.search(f"{query} 当前价格 今天")
             return result or "暂时没有找到可靠的当前价格。"
+
+        if command == "/hot" or command.startswith("/hot "):
+            arg = raw_text[4:].strip()
+            result = self.search.hot_search(arg)
+            return result or "暂时没有拉到实时热搜，请稍后再试。"
 
         if command.startswith("/search "):
             query = raw_text[8:].strip()
@@ -422,6 +435,14 @@ class AIService:
                     "content": item["message_content"].strip(),
                 }
             )
+
+        if (
+            runtime_switches.is_on("search")
+            and self.search._looks_like_hot_search(message["messageContent"])
+        ):
+            hot_result = self.search.hot_search(message["messageContent"])
+            if hot_result:
+                return hot_result
 
         search_context = self.search.maybe_search(
             message["messageContent"].strip()
