@@ -30,6 +30,16 @@ from database import Database
 
 LOG_PATH = Path("bot.log")
 PAGE_PATH = Path(__file__).with_name("web_admin.html")
+
+# 站点图标：主色圆角方块 + 白色对话气泡（内联 SVG，见 docs/03-前端样式规范.md）
+FAVICON_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
+    "<rect width='32' height='32' rx='7' fill='#2f6feb'/>"
+    "<g fill='#ffffff'>"
+    "<rect x='8' y='9' width='16' height='11' rx='3'/>"
+    "<path d='M10 19.5h5L10 24.5z'/>"
+    "</g></svg>"
+)
 TERMINAL_ASSET_DIR = Path(__file__).with_name("web_terminal")
 TERMINAL_ASSETS = {"xterm.min.js", "xterm.min.css", "addon-fit.min.js"}
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -74,7 +84,7 @@ def _as_bool(value) -> bool:
 
 LOGIN_FAIL_LIMIT = 5
 LOGIN_FAIL_WINDOW = 300
-PUBLIC_PATHS = {"/", "/api/login", "/api/session"}
+PUBLIC_PATHS = {"/", "/api/login", "/api/session", "/favicon.ico"}
 DEFAULT_ACCOUNT = "default"
 # 访客不能碰的接口：开关、模型、消息、日志、跳机器班牌账号
 GUEST_BLOCKED_PATHS = {
@@ -522,6 +532,11 @@ def create_app(service=None, database=None, username=None, password=None, termin
     @app.get("/")
     def index():
         return send_file(PAGE_PATH, mimetype="text/html")
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return Response(FAVICON_SVG, mimetype="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=604800"})
 
 
     @app.get("/assets/terminal/<path:filename>")
