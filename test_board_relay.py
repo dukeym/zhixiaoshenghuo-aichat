@@ -111,6 +111,19 @@ class SingleRelayTest(RelayTestBase):
         self.service.handle("acc_dym", "#只发给你", "m1f")
         self.assert_relayed(self.sender_jbx, "dym", "只发给你")
 
+    def test_slash_hash_tolerated(self):
+        # 学生手滑写成 /#内容 也要能转发出去
+        self.store.add_pair("acc_dym", "acc_jbx")
+        outcome = self.service.handle("acc_dym", "/#手滑加了斜杠", "m1g")
+        self.assertTrue(outcome.handled)
+        self.assertTrue(outcome.ok)
+        self.assert_relayed(self.sender_jbx, "dym", "手滑加了斜杠")
+
+    def test_slash_command_still_goes_to_ai(self):
+        # /help、/switch 这类不能被误当成互聊
+        outcome = self.service.handle("acc_dym", "/help", "m1h")
+        self.assertFalse(outcome.handled)
+
     def test_hash_only_shows_help(self):
         outcome = self.service.handle("acc_dym", "#", "m1c")
         self.assertTrue(outcome.handled)

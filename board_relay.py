@@ -314,6 +314,11 @@ class RelayService:
         content = (text or "").strip()
         if not content:
             return RelayOutcome(False)
+        # 学生在班牌上容易手滑写成 /#内容 或 /##pair，先去掉打头的斜杠再判断
+        if content.startswith("/") and content[1:2] in {"#"}:
+            content = content[1:].strip()
+            if not content:
+                return RelayOutcome(False)
         self._send_enabled = send_enabled
 
         source = self.accounts.get(account_id) or {}
