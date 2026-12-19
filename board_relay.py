@@ -485,7 +485,8 @@ class RelayService:
             return RelayOutcome(True)
 
         source = self.accounts.get(account_id) or {}
-        name = source.get("name") or source.get("alias") or account_id
+        # 抬头用英文短名（dym / jbx），三个字母最省额度；没短名才退回账号名
+        name = source.get("alias") or source.get("name") or account_id
         # 班牌上第一行「【谁】时间」，第二行才是正文，学生一眼看出是谁、什么时候发的
         stamp = time.strftime("%m-%d %H:%M")
         body = f"【{name}】{stamp}\n{text}"

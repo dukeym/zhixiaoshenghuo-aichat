@@ -69,7 +69,7 @@ class SingleRelayTest(RelayTestBase):
     def test_hash_alias_sends_once(self):
         outcome = self.service.handle("acc_dym", "#jbx 你好", "m1")
         self.assertTrue(outcome.handled)
-        self.assert_relayed(self.sender_jbx, "dym家长", "你好")
+        self.assert_relayed(self.sender_jbx, "dym", "你好")
 
     def _only_two_enabled(self):
         # AccountStore 初始化会从 .env 建 default 账号，测试双人模式时先停用它
@@ -82,14 +82,14 @@ class SingleRelayTest(RelayTestBase):
         outcome = self.service.handle("acc_dym", "#你好", "m1a")
         self.assertTrue(outcome.handled)
         self.assertTrue(outcome.ok)
-        self.assert_relayed(self.sender_jbx, "dym家长", "你好")
+        self.assert_relayed(self.sender_jbx, "dym", "你好")
 
     def test_hash_direct_with_spaces_when_two_accounts(self):
         self._only_two_enabled()
         outcome = self.service.handle("acc_dym", "#hello world 你好", "m1b")
         self.assertTrue(outcome.handled)
         self.assertTrue(outcome.ok)
-        self.assert_relayed(self.sender_jbx, "dym家长", "hello world 你好")
+        self.assert_relayed(self.sender_jbx, "dym", "hello world 你好")
 
     def test_hash_direct_when_paired_even_with_extra_accounts(self):
         # 线上场景：default 账号还启用着，但 dym 只配了 jbx，#内容 仍应直接转给 jbx
@@ -97,19 +97,19 @@ class SingleRelayTest(RelayTestBase):
         outcome = self.service.handle("acc_dym", "#今天考试加油", "m1d")
         self.assertTrue(outcome.handled)
         self.assertTrue(outcome.ok)
-        self.assert_relayed(self.sender_jbx, "dym家长", "今天考试加油")
+        self.assert_relayed(self.sender_jbx, "dym", "今天考试加油")
 
     def test_hash_direct_both_directions_when_paired(self):
         self.store.add_pair("acc_dym", "acc_jbx")
         self.service.handle("acc_jbx", "#收到 我下课回你", "m1e")
-        self.assert_relayed(self.sender_dym, "jbx家长", "收到 我下课回你")
+        self.assert_relayed(self.sender_dym, "jbx", "收到 我下课回你")
 
     def test_hash_direct_prefers_pair_over_other_accounts(self):
         # 配了 jbx 之后，即使有多余启用账号，也不该乱投
         make_account(self.accounts, "acc_x", "xxx")
         self.store.add_pair("acc_dym", "acc_jbx")
         self.service.handle("acc_dym", "#只发给你", "m1f")
-        self.assert_relayed(self.sender_jbx, "dym家长", "只发给你")
+        self.assert_relayed(self.sender_jbx, "dym", "只发给你")
 
     def test_hash_only_shows_help(self):
         outcome = self.service.handle("acc_dym", "#", "m1c")
@@ -152,7 +152,7 @@ class PairModeTest(RelayTestBase):
 
         outcome = self.service.handle("acc_dym", "在吗", "p2")
         self.assertTrue(outcome.handled)
-        self.assert_relayed(self.sender_jbx, "dym家长", "在吗")
+        self.assert_relayed(self.sender_jbx, "dym", "在吗")
 
     def test_off_stops_relay(self):
         self.service.handle("acc_dym", "##pair jbx", "p1")
@@ -187,7 +187,7 @@ class GuardTest(RelayTestBase):
     def test_duplicate_msg_uid_skipped(self):
         self.service.handle("acc_dym", "#jbx 第一条", "same-uid")
         self.service.handle("acc_dym", "#jbx 第一条", "same-uid")
-        self.assert_relayed(self.sender_jbx, "dym家长", "第一条")
+        self.assert_relayed(self.sender_jbx, "dym", "第一条")
 
     def test_same_content_within_window_is_dropped(self):
         self.service.handle("acc_dym", "#jbx 一模一样", "u1")
@@ -207,7 +207,7 @@ class GuardTest(RelayTestBase):
         self.store.add_pair("acc_dym", "acc_jbx")
         outcome = self.service.handle("acc_dym", "#jbx 走一个", "g2")
         self.assertTrue(outcome.ok)
-        self.assert_relayed(self.sender_jbx, "dym家长", "走一个")
+        self.assert_relayed(self.sender_jbx, "dym", "走一个")
 
     def test_target_without_auth_blocked(self):
         self.accounts.upsert_account({
