@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" id="meta-theme-color" content="#0f1115">
+<meta name="theme-color" id="meta-theme-color" content="#f4f6fa">
 <title>班牌助手控制台</title>
 <script>
   (function () {
     try {
       var saved = localStorage.getItem("zxsh-theme");
-      var theme = (saved === "light" || saved === "dark") ? saved : "dark";
+      var theme = (saved === "dark" || saved === "light") ? saved : "light";
       document.documentElement.setAttribute("data-theme", theme);
       var meta = document.getElementById("meta-theme-color");
       if (meta) meta.setAttribute("content", theme === "light" ? "#f4f6fa" : "#0f1115");
@@ -289,7 +289,17 @@
   .side-logout { width: 100%; padding: 7px 12px; }
   .side-meta b { color: var(--text); font-weight: 600; }
 
-  .content { flex: 1; min-width: 0; padding: 20px 22px 56px; max-width: 1040px; }
+  .content { flex: 1; min-width: 0; width: 100%; max-width: 1280px; margin: 0 auto; padding: 24px 32px 64px; }
+  .overview-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    gap: 16px;
+    align-items: start;
+    margin-top: 16px;
+  }
+  @media (max-width: 1080px) {
+    .overview-grid { grid-template-columns: 1fr; }
+  }
   .view { display: none; }
   .view.active { display: block; animation: fade .16s ease-out; }
   @keyframes fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
@@ -665,14 +675,16 @@
       </div>
       <div class="cards" id="cards"></div>
 
-      <div class="panel admin-only" style="margin-top:16px">
-        <div class="panel-head"><b>常用开关</b><a class="ghost" href="#/switches" style="text-decoration:none">全部 →</a></div>
-        <div id="quick-switches"></div>
-      </div>
+      <div class="overview-grid admin-only">
+        <div class="panel">
+          <div class="panel-head"><b>常用开关</b><a class="ghost" href="#/switches" style="text-decoration:none">全部 →</a></div>
+          <div id="quick-switches"></div>
+        </div>
 
-      <div class="panel admin-only" style="margin-top:16px">
-        <div class="panel-head"><b>最近消息</b><a class="ghost" href="#/messages" style="text-decoration:none">全部 →</a></div>
-        <div id="overview-messages"><div class="empty">加载中…</div></div>
+        <div class="panel">
+          <div class="panel-head"><b>最近消息</b><a class="ghost" href="#/messages" style="text-decoration:none">全部 →</a></div>
+          <div id="overview-messages"><div class="empty">加载中…</div></div>
+        </div>
       </div>
     </section>
 
@@ -899,7 +911,7 @@ let pollTimers = [];
 const THEME_KEY = "zxsh-theme";
 
 function getTheme() {
-  return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
 function terminalTheme(theme) {
@@ -928,7 +940,6 @@ function applyTheme(theme, persist) {
 $("theme-toggle").addEventListener("click", () => {
   applyTheme(getTheme() === "light" ? "dark" : "light", true);
 });
-applyTheme(getTheme(), false);
 
 function esc(text) {
   return String(text == null ? "" : text).replace(/[&<>"]/g, (c) => (
@@ -1811,6 +1822,7 @@ $("refresh-log").addEventListener("click", loadLog);
 $("msg-limit").addEventListener("change", loadMessages);
 $("log-lines").addEventListener("change", loadLog);
 
+applyTheme(getTheme(), false);
 boot();
 </script>
 </body>
