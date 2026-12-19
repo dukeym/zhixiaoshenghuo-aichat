@@ -338,6 +338,15 @@ service cloudflared status
 cloudflared tunnel info zhixiaoshenghuo-aichat
 ```
 
+班牌互聊端到端自检（在服务器上跑，用假发送器，不会真发到班牌）：
+
+```bash
+cd /root/apps/zhixiaoshenghuo-aichat
+PYTHONPATH=. ./bin/python scripts/e2e_relay_check.py
+```
+
+会打印 27 项 PASS/FAIL：账号与配对现状、`#` 双向转发、抬头格式 `【dym】月-日 时:分`、不带 `#` 不转发、显式短名、长文本分段（每段 ≤150 字）、同 `msg_uid` 去重、2 分钟回环保护、`##status`/`##pair`/`##off`、配对关闭时不转发、`default` 无配对不乱发、三个账号发送凭证齐全。自检会临时关掉 dym↔jbx 配对再恢复，测试记录按运行编号自动删除。改完互聊相关代码，先在本地跑单元测试，再上服务器跑这个脚本。
+
 本地 Webhook 安全测试（不含关键词，不会发送班牌消息）：
 
 ```bash
