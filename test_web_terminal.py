@@ -1,4 +1,5 @@
 import base64
+import os
 import tempfile
 import time
 import unittest
@@ -224,6 +225,37 @@ class WebTerminalTest(unittest.TestCase):
         self.assertTrue(found_closed, "shell 退出后应推送 closed 事件")
         self.assertIsNotNone(self.manager.get(session_id).proc.poll())
 
+
+class TerminalEnvTest(unittest.TestCase):
+    """网页终端子 shell 的环境兜底。
+
+    Termux + proot 里 bot 由 service 拉起，环境常常没有 HOME，
+    旧实现直接 os.environ.copy() 就往下传，导致终端里 cd 报 HOME not set。
+    """
+
+    def test_home_filled_when_missing(self):
+        env = web_terminal.build_child_env("/bin/sh", base={})
+        self.assertTrue(env["HOME"])
+        self.assertTrue(os.path.isdir(env["HOME"]))
+
+    def test_dead_home_replaced(self):
+        env = web_terminal.build_child_env(
+            "/bin/sh", base={"HOME": "/definitely/not/here"}
+        )
+        self.assertNotEqual(env["HOME"], "/definitely/not/here")
+        self.assertTrue(os.path.isdir(env["HOME"]))
+
+    def test_valid_home_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = web_terminal.build_child_env("/bin/sh", base={"HOME": tmp})
+            self.assertEqual(env["HOME"], tmp)
+
+    def test_basic_vars_present(self):
+        env = web_terminal.build_child_env("/bin/bash", base={"HOME": "/tmp"})
+        self.assertEqual(env["TERM"], "xterm-256color")
+        self.assertTrue(env["HOME"])
+        self.assertTrue(env["SHELL"].endswith("bash"))
+        self.assertIn("PATH", env)
 
 if __name__ == "__main__":
     unittest.main()

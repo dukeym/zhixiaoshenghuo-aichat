@@ -47,6 +47,39 @@ def _default_shell() -> str:
     return found or "/bin/sh"
 
 
+def build_child_env(shell: str, base: dict | None = None) -> dict:
+    """构造子 shell 的环境变量。
+
+    Termux + proot 里用 `service` 拉起 bot 时，父进程环境经常没有 HOME，
+    于是网页终端里 `cd`、`~`、`$HOME` 全部失效（报 cd: HOME not set）。
+    这里统一兜底：HOME 缺失或指向不存在的目录时，依次退到真实家目录和 /tmp。
+    """
+
+    env = dict(os.environ if base is None else base)
+    env["TERM"] = "xterm-256color"
+    env.setdefault("LANG", "C.UTF-8")
+    env.setdefault("LC_ALL", "C.UTF-8")
+    env["PYTHONUNBUFFERED"] = "1"
+
+    fallback = "/root" if os.geteuid() == 0 else "/tmp"
+    candidates = [env.get("HOME", ""), os.path.expanduser("~"), fallback]
+    for candidate in candidates:
+        if candidate and os.path.isdir(candidate) and os.access(candidate, os.W_OK):
+            env["HOME"] = candidate
+            break
+    else:
+        env["HOME"] = env.get("HOME") or fallback
+
+    env.setdefault("USER", "root" if os.geteuid() == 0 else "user")
+    env.setdefault("LOGNAME", env["USER"])
+    env.setdefault("SHELL", shell)
+    env.setdefault(
+        "PATH",
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    )
+    return env
+
+
 class TerminalSession:
     """一个本地交互式 shell 会话。"""
 
@@ -59,7 +92,10 @@ class TerminalSession:
     ) -> None:
         self.id = secrets.token_urlsafe(18)
         self.shell = shell or _default_shell()
-        self.cwd = cwd or os.getcwd()
+        child_env = build_child_env(self.shell)
+        # cwd 传进来却不存在（比如旧的部署目录）时退回 HOME，避免 Popen 直接失败
+        start_cwd = cwd or os.getcwd()
+        self.cwd = start_cwd if os.path.isdir(start_cwd) else child_env["HOME"]
         self.created_at = time.time()
         self.last_active = self.created_at
         self.closed = False
@@ -73,12 +109,6 @@ class TerminalSession:
         master, slave = pty.openpty()
         self.master: int | None = master
         self._set_winsize_fd(slave, cols, rows)
-
-        child_env = os.environ.copy()
-        child_env["TERM"] = "xterm-256color"
-        child_env.setdefault("LANG", "C.UTF-8")
-        child_env.setdefault("LC_ALL", "C.UTF-8")
-        child_env["PYTHONUNBUFFERED"] = "1"
 
         def _setup_child() -> None:
             os.setsid()
