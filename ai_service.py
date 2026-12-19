@@ -436,12 +436,15 @@ class AIService:
                     "不要自行推算或修改日期，不要调用工具，不要输出 <tool_call> "
                     "或任何工具调用 XML。"
                 )
+            today_text = datetime.now().strftime("%Y-%m-%d")
             messages.append(
                 {
                     "role": "system",
                     "content": (
-                        "以下是针对当前问题的实时搜索资料，仅作参考。\n"
-                        "回答时优先使用可靠来源；如果资料不足，请明确说明。\n"
+                        f"今天是 {today_text}。以下是针对当前问题的实时搜索资料，仅作参考。\n"
+                        "回答时优先使用日期最新、来源可靠的资料；如果资料日期早于今年"
+                        "（例如去年或更早），必须明确告诉用户这是旧资料，不要当成最新情况。"
+                        "如果资料不足，请明确说明。\n"
                         + sports_instruction
                         + search_context
                     ),

@@ -21,6 +21,28 @@ LOCAL_WORDS = (
     "活动", "餐馆", "公交", "医院", "开学",
 )
 
+FRESH_WORDS = (
+    "最新", "最近", "现在", "当前", "今天", "今日", "当天",
+    "昨天", "昨日", "本周", "这周", "本月", "这个月",
+    "刚刚", "实时", "新闻", "公告", "政策", "价格",
+    "票价", "汇率", "赛程", "比分", "战况", "赛况",
+)
+
+MONTH_FRESH_WORDS = (
+    "今天", "今日", "当天", "昨天", "昨日",
+    "本周", "这周", "最近", "最新", "刚刚", "实时", "新闻",
+)
+
+DATE_FIELD_KEYS = (
+    "date", "published_at", "publish_time", "publishedTime",
+    "date_published", "datePublished", "pub_date", "page_time",
+    "update_time", "updated_at",
+)
+
+EXPLICIT_YEAR_RE = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
+ISO_DATE_RE = re.compile(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})")
+
+
 class WebSearch:
     """只在问题明显需要实时信息时调用搜索服务。"""
 
@@ -42,42 +64,75 @@ class WebSearch:
         print(f"暂不支持搜索服务: {config.SEARCH_PROVIDER}")
         return ""
 
+    def _call_kimi(self, endpoint: str, payload: dict) -> list[dict]:
+        response = requests.post(
+            f"https://api.moonshot.cn/v1/tools/{endpoint}",
+            headers={
+                "Authorization": f"Bearer {config.MOONSHOT_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=max(config.SEARCH_TIMEOUT + 10, 20),
+        )
+        response.raise_for_status()
+        return response.json().get("search_results", []) or []
+
     def _kimi_search(self, query: str, provider: str) -> str:
         if not config.MOONSHOT_API_KEY:
             print("未配置 MOONSHOT_API_KEY，跳过 Kimi 搜索")
             return ""
         endpoint = "search_pro" if provider == "kimi_pro" else "search"
+        fetch_limit = min(max(int(config.SEARCH_MAX_RESULTS), 8), 20)
+        payload = {
+            "text_query": self._build_query(query),
+            "limit": fetch_limit,
+            "timeout_seconds": int(config.SEARCH_TIMEOUT),
+        }
+        time_window = self._get_time_window(query) if endpoint == "search_pro" else None
+        if time_window:
+            payload["time_window"] = time_window
+
         try:
-            response = requests.post(
-                f"https://api.moonshot.cn/v1/tools/{endpoint}",
-                headers={
-                    "Authorization": f"Bearer {config.MOONSHOT_API_KEY}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "text_query": self._build_query(query),
-                    "limit": config.SEARCH_MAX_RESULTS,
-                    "timeout_seconds": int(config.SEARCH_TIMEOUT),
-                },
-                timeout=max(config.SEARCH_TIMEOUT + 10, 20),
-            )
-            response.raise_for_status()
-            results = response.json().get("search_results", [])
+            results = self._call_kimi(endpoint, payload)
+            # 时间窗口过滤太严导致空结果时，放开时间窗口再查一次，避免完全搜不到。
+            if not results and time_window:
+                fallback_payload = dict(payload)
+                fallback_payload.pop("time_window", None)
+                results = self._call_kimi(endpoint, fallback_payload)
         except Exception as exc:
             print(f"Kimi 联网搜索失败，继续使用本地知识: {exc}")
             return ""
 
-        lines = []
-        for index, item in enumerate(results[:config.SEARCH_MAX_RESULTS], start=1):
+        items = []
+        for idx, item in enumerate(results):
             title = self._clean(item.get("title", ""))
             snippet = self._clean(item.get("snippet", ""))
             chunks = item.get("chunks", [])
             if not snippet and chunks:
                 snippet = self._clean(chunks[0].get("text", ""))
             snippet = snippet[:config.SEARCH_SNIPPET_MAX_LENGTH]
-            url = item.get("url", "")
-            if title and (snippet or url):
-                lines.append(f"{index}. {title}\n摘要：{snippet}\n来源：{url}")
+            url = self._clean(item.get("url", ""))
+            if not (title and (snippet or url)):
+                continue
+            pub_date = self._extract_date(item, title, snippet)
+            items.append((pub_date, idx, title, snippet, url))
+
+        # 需要时效性且用户没指定年份时，把日期更新的结果排在前面（无日期放最后）。
+        if self._needs_freshness(query) and not EXPLICIT_YEAR_RE.search(query):
+            items.sort(key=lambda row: (row[0] != "", row[0], -row[1]), reverse=True)
+
+        lines = []
+        for index, (pub_date, _idx, title, snippet, url) in enumerate(
+            items[:config.SEARCH_MAX_RESULTS], start=1
+        ):
+            parts = [f"{index}. {title}"]
+            if pub_date:
+                parts.append(f"日期：{pub_date}")
+            if snippet:
+                parts.append(f"摘要：{snippet}")
+            if url:
+                parts.append(f"来源：{url}")
+            lines.append("\n".join(parts))
         return "\n\n".join(lines)
 
     def search(self, query: str) -> str:
@@ -284,7 +339,7 @@ class WebSearch:
         date_text = target_date.strftime("%Y%m%d")
         try:
             response = requests.get(
-                "https://site.api.espn.com/apis/site/v2/sports/"
+                "https://site.web.api.espn.com/apis/site/v2/sports/"
                 "basketball/nba/scoreboard",
                 params={"dates": date_text},
                 timeout=config.SEARCH_TIMEOUT,
@@ -315,17 +370,75 @@ class WebSearch:
         return "\n".join(lines)
 
     @staticmethod
-    def _build_query(query: str) -> str:
-        if any(word in query for word in LOCAL_WORDS):
-            return f"{query} {config.SEARCH_LOCATION}"
-        return query
+    def _now() -> datetime:
+        return datetime.now(ZoneInfo("Asia/Shanghai"))
+
+    @staticmethod
+    def _needs_freshness(query: str) -> bool:
+        return any(word in query for word in FRESH_WORDS)
+
+    @classmethod
+    def _extract_date(cls, item: dict, title: str = "", snippet: str = "") -> str:
+        """从搜索结果字段或正文里提取发布日期，统一为 YYYY-MM-DD。"""
+        for key in DATE_FIELD_KEYS:
+            value = item.get(key)
+            if not value:
+                continue
+            normalized = cls._normalize_date(str(value))
+            if normalized:
+                return normalized
+        return cls._normalize_date(title) or cls._normalize_date(snippet)
+
+    @staticmethod
+    def _normalize_date(text: str) -> str:
+        match = ISO_DATE_RE.search(text or "")
+        if not match:
+            return ""
+        year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        if not (1 <= month <= 12 and 1 <= day <= 31):
+            return ""
+        return f"{year:04d}-{month:02d}-{day:02d}"
+
+    @classmethod
+    def _build_query(cls, query: str) -> str:
+        built = query.strip()
+        if any(word in built for word in LOCAL_WORDS) and config.SEARCH_LOCATION not in built:
+            built = f"{built} {config.SEARCH_LOCATION}"
+        # 用户没指定年份且问题偏时效性时，补上当前年/月，减少召回去年旧网页。
+        if cls._needs_freshness(built) and not EXPLICIT_YEAR_RE.search(built):
+            now = cls._now()
+            if any(word in built for word in MONTH_FRESH_WORDS):
+                built = f"{built} {now.year}年{now.month}月"
+            else:
+                built = f"{built} {now.year}年"
+        return built
+
+    @classmethod
+    def _get_time_window(cls, query: str) -> dict | None:
+        """生成 Kimi search_pro 的 time_window 参数（start <= end）。"""
+        if EXPLICIT_YEAR_RE.search(query):
+            return None
+        today = cls._now().date()
+        time_range = cls._get_time_range(query)
+        if time_range == "day":
+            days = 3
+        elif time_range == "week":
+            days = 7
+        elif time_range == "month":
+            days = 31
+        elif cls._needs_freshness(query):
+            days = 90
+        else:
+            return None
+        start = today - timedelta(days=days)
+        return {"start": start.isoformat(), "end": today.isoformat()}
 
     @staticmethod
     def _get_time_range(query: str) -> str:
-        if any(word in query for word in ("今天", "今日", "当天")):
+        if any(word in query for word in ("今天", "今日", "当天", "昨天", "昨日")):
             return "day"
-        if any(word in query for word in ("本周", "这周", "最近一周")):
+        if any(word in query for word in ("本周", "这周", "最近一周", "近一周")):
             return "week"
-        if any(word in query for word in ("本月", "这个月", "最近一个月")):
+        if any(word in query for word in ("本月", "这个月", "最近一个月", "近一个月")):
             return "month"
         return ""
