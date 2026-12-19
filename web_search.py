@@ -62,6 +62,13 @@ class WebSearch:
         if not runtime_switches.is_on("search") or not self.should_search(query):
             return ""
 
+        # 天气类先走本地 Open-Meteo（°C、中文、直接给数值），
+        # 别让搜索源返回华氏度或英文天气站。
+        if self._looks_like_weather(query):
+            local_weather = self._local_weather(query)
+            if local_weather:
+                return local_weather
+
         if self._looks_like_sports(query):
             sports_result = self._sports_scores(query)
             if sports_result:
@@ -78,6 +85,30 @@ class WebSearch:
             # 主搜索源没结果（挂了、没 key、查空）时换兜底源再试一次
             result = self._dispatch_search(query, fallback)
         return result
+
+    def _looks_like_weather(self, query: str) -> bool:
+        return any(
+            word in query
+            for word in ("天气", "气温", "下雨", "下雪", "多少度", "冷不冷", "热不热")
+        )
+
+    def _local_weather(self, query: str) -> str:
+        """按问法挑天气接口；拿不到就返回空串，交给搜索兜底。"""
+        try:
+            from weather import WeatherService
+
+            service = WeatherService()
+            if "小时" in query:
+                return service.hourly_forecast()
+            match = re.search(r"(\d{1,2})[.月](\d{1,2})", query)
+            if match:
+                return service.forecast_date(f"{match.group(1)}.{match.group(2)}")
+            if "7天" in query or "七天" in query or "一周" in query:
+                return service.forecast_days(7)
+            return service.forecast()
+        except Exception as exc:
+            print(f"本地天气查询失败，改用搜索: {exc}")
+            return ""
 
     def _dispatch_search(self, query: str, provider: str) -> str:
         if provider in {"kimi_basic", "kimi_pro"}:

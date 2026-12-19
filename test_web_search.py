@@ -234,7 +234,8 @@ class ExaSearchTest(unittest.TestCase):
              mock.patch.object(self.search, "_exa_search", return_value="exa 兜底结果") as exa, \
              mock.patch.object(web_search.runtime_switches, "is_on", return_value=True), \
              mock.patch.object(web_search.WebSearch, "_looks_like_sports", return_value=False), \
-             mock.patch.object(web_search.WebSearch, "_looks_like_hot_search", return_value=False):
+             mock.patch.object(web_search.WebSearch, "_looks_like_hot_search", return_value=False), \
+             mock.patch.object(web_search.WebSearch, "_local_weather", return_value=""):
             self.assertEqual(self.search.maybe_search("邯郸天气"), "exa 兜底结果")
         exa.assert_called_once()
 
@@ -245,9 +246,61 @@ class ExaSearchTest(unittest.TestCase):
              mock.patch.object(self.search, "_exa_search") as exa, \
              mock.patch.object(web_search.runtime_switches, "is_on", return_value=True), \
              mock.patch.object(web_search.WebSearch, "_looks_like_sports", return_value=False), \
-             mock.patch.object(web_search.WebSearch, "_looks_like_hot_search", return_value=False):
+             mock.patch.object(web_search.WebSearch, "_looks_like_hot_search", return_value=False), \
+             mock.patch.object(web_search.WebSearch, "_local_weather", return_value=""):
             self.assertEqual(self.search.maybe_search("邯郸天气"), "kimi 结果")
         exa.assert_not_called()
+
+
+class LocalWeatherRoutingTest(unittest.TestCase):
+    def setUp(self):
+        self.search = WebSearch()
+
+    def _run(self, query, weather_return="邯郸天气\n当前 -1°C，多云", weather_error=None):
+        close = mock.Mock()
+        if weather_error:
+            close.side_effect = weather_error
+        else:
+            close.return_value = weather_return
+        dispatch = mock.Mock(return_value="")
+        with mock.patch("weather.WeatherService") as service_cls, \
+             mock.patch.object(config, "SEARCH_FALLBACK_PROVIDER", ""), \
+             mock.patch.object(web_search.runtime_switches, "is_on", return_value=True), \
+             mock.patch.object(self.search, "_dispatch_search", dispatch):
+            service_cls.return_value.forecast = close
+            service_cls.return_value.hourly_forecast = close
+            service_cls.return_value.forecast_days = close
+            service_cls.return_value.forecast_date = close
+            output = self.search.maybe_search(query)
+        return output, dispatch, close
+
+    def test_weather_goes_local_not_search(self):
+        output, dispatch, _ = self._run("邯郸今天天气怎么样")
+        self.assertIn("当前 -1°C", output)
+        dispatch.assert_not_called()
+
+    def test_hourly_and_seven_day_variants(self):
+        _, _, close = self._run("未来12小时天气", weather_return="逐小时")
+        close.assert_called_once()
+        _, _, close = self._run("未来7天天气", weather_return="7天")
+        close.assert_called_once()
+        _, _, close = self._run("12月22日天气", weather_return="指定日")
+        close.assert_called_once()
+
+    def test_non_weather_skips_local_weather(self):
+        with mock.patch("weather.WeatherService") as service_cls, \
+             mock.patch.object(web_search.runtime_switches, "is_on", return_value=True), \
+             mock.patch.object(self.search, "_dispatch_search", return_value="搜索") as dispatch:
+            output = self.search.maybe_search("明天有什么新闻")
+        self.assertEqual(output, "搜索")
+        service_cls.assert_not_called()
+
+    def test_local_weather_failure_falls_back_to_search(self):
+        output, dispatch, _ = self._run(
+            "邯郸天气", weather_error=RuntimeError("open-meteo 挂了")
+        )
+        dispatch.assert_called_once()
+        self.assertEqual(output, "")
 
 
 if __name__ == "__main__":
