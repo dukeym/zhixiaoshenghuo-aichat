@@ -62,13 +62,40 @@ class SingleRelayTest(RelayTestBase):
         self.assertTrue(outcome.handled)
         self.assertEqual(self.sender_jbx.sent, ["dym: 你好"])
 
+    def _only_two_enabled(self):
+        # AccountStore 初始化会从 .env 建 default 账号，测试双人模式时先停用它
+        default_acc = self.accounts.get("default")
+        if default_acc:
+            self.accounts.upsert_account({"id": "default", "enabled": False})
+
+    def test_hash_direct_single_when_two_accounts(self):
+        self._only_two_enabled()
+        outcome = self.service.handle("acc_dym", "#你好", "m1a")
+        self.assertTrue(outcome.handled)
+        self.assertTrue(outcome.ok)
+        self.assertEqual(self.sender_jbx.sent, ["dym: 你好"])
+
+    def test_hash_direct_with_spaces_when_two_accounts(self):
+        self._only_two_enabled()
+        outcome = self.service.handle("acc_dym", "#hello world 你好", "m1b")
+        self.assertTrue(outcome.handled)
+        self.assertTrue(outcome.ok)
+        self.assertEqual(self.sender_jbx.sent, ["dym: hello world 你好"])
+
+    def test_hash_only_shows_help(self):
+        outcome = self.service.handle("acc_dym", "#", "m1c")
+        self.assertTrue(outcome.handled)
+        self.assertIn("互聊用法", outcome.reply)
+        self.assertEqual(self.sender_jbx.sent, [])
+
     def test_hash_without_content_prompts(self):
         outcome = self.service.handle("acc_dym", "#jbx", "m2")
         self.assertTrue(outcome.handled)
         self.assertIn("要发什么", outcome.reply)
         self.assertEqual(self.sender_jbx.sent, [])
 
-    def test_unknown_alias(self):
+    def test_unknown_alias_with_multiple_others(self):
+        make_account(self.accounts, "acc_x", "xxx")
         outcome = self.service.handle("acc_dym", "#nobody 嗨", "m3")
         self.assertTrue(outcome.handled)
         self.assertFalse(outcome.ok)

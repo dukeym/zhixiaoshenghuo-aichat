@@ -6,7 +6,8 @@
 
 对学生的用法（短前缀，班牌只有 50 字额度，前缀要尽量短）：
 
-    #dym 内容        单条转发给 dym，只发这一条，不改变任何状态
+    #内容            只有两个班牌时，直接单条转发给对方（也兼容 #dym 内容）
+    #dym 内容        指定短名时单条转发给对应账号
     ##pair dym       进入连续互聊，之后直接发内容就一直转给对方
     ##off            退出连续互聊
     ##status         看当前是不是在连续互聊
@@ -43,7 +44,8 @@ OFF_COMMANDS = {"##off", "##end", "##stop", "##退出", "##停止"}
 STATUS_COMMANDS = {"##status", "##状态"}
 HELP_TEXT = (
     "互聊用法：\n"
-    "#dym 内容：单条发给 dym\n"
+    "#内容：直接发给对方（双人模式）\n"
+    "#dym 内容：指定短名单条转发\n"
     "##pair dym：进入连续互聊\n"
     "##off：退出连续互聊\n"
     "##status：看当前状态"
@@ -373,17 +375,38 @@ class RelayService:
     # ---------- 单条转发 ----------
 
     def _handle_single(self, account_id: str, body: str, msg_uid: str) -> RelayOutcome:
-        alias, _, text = body.strip().partition(" ")
-        alias = alias.strip()
-        text = text.strip()
-        if not alias:
+        body = body.strip()
+        if not body:
             return RelayOutcome(True, HELP_TEXT)
-        if not text:
+
+        head, _, rest = body.partition(" ")
+        head = head.strip()
+        rest = rest.strip()
+
+        # 先按显式短名/账号 id 匹配，兼容 #dym 内容、#dym、#自己 等用法
+        matched = self.accounts.find_by_alias(head)
+        if matched:
+            if matched["id"] == account_id:
+                return RelayOutcome(True, "不能发给自己", ok=False)
+            if not rest:
+                return RelayOutcome(True, "要发什么？格式：#内容 或 #短名 内容")
+            return self._relay(account_id, matched, rest, msg_uid)
+
+        # 只有两个启用账号时，只要以 # 开头就直接把整段内容转给另一个人
+        others = [
+            acc
+            for acc in self.accounts.list_accounts(enabled_only=True)
+            if acc["id"] != account_id
+        ]
+        if len(others) == 1:
+            return self._relay(account_id, others[0], body, msg_uid)
+
+        if not rest:
             return RelayOutcome(True, "要发什么？格式：#dym 内容")
-        target = self._resolve(account_id, alias)
+        target = self._resolve(account_id, head)
         if isinstance(target, RelayOutcome):
             return target
-        return self._relay(account_id, target, text, msg_uid)
+        return self._relay(account_id, target, rest, msg_uid)
 
     # ---------- 公共校验 ----------
 
