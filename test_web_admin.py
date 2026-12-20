@@ -16,7 +16,6 @@ USER = "admin"
 PASSWORD = "test-pass"
 CLIENT_HEADER = {"X-Web-Client": "1"}
 
-
 class WebAdminTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -46,6 +45,28 @@ class WebAdminTest(unittest.TestCase):
         data = self.client.get("/api/session").get_json()
         self.assertTrue(data["authenticated"])
         self.assertEqual(data["user"], USER)
+
+    def test_messages_endpoint_returns_newest_last(self):
+        """/api/messages 按时间正序返回，前端靠"取尾部"拿到最新几条。"""
+
+        for index in range(5):
+            self.db.save_message(
+                {
+                    "messageGuid": f"g{index}",
+                    "messageContent": f"第{index}条",
+                    "place": 1,
+                    "insertTime": f"2026-12-20 10:0{index}:00",
+                }
+            )
+
+        self.login()
+        messages = self.client.get("/api/messages?limit=3").get_json()["messages"]
+
+        self.assertEqual(
+            [item["content"] for item in messages],
+            ["第2条", "第3条", "第4条"],
+        )
+
 
     def test_wrong_password_rejected(self):
         response = self.login("bad")

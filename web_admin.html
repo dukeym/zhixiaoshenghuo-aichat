@@ -1477,7 +1477,10 @@ function startPolling() {
   loadMessages();
   pollTimers.push(
     setInterval(loadStatus, 3000),
-    setInterval(() => { if (state.view === "messages") loadMessages(); }, 5000),
+    setInterval(() => {
+      // 首页的"最近消息"也要跟着刷新，不能只在消息页才更新。
+      if (state.view === "messages" || state.view === "overview") loadMessages();
+    }, 5000),
     setInterval(() => { if (state.view === "log") loadLog(); }, 5000),
   );
 }
@@ -1855,7 +1858,8 @@ async function loadMessages() {
   try {
     const data = await api("/api/messages?limit=" + limit);
     renderMessages($("messages"), data.messages);
-    const overview = data.messages.slice(0, 4).map((item) => Object.assign({}, item, {
+    // 接口按时间正序返回（旧 → 新），首页要的是最新 5 条，取尾部。
+    const overview = data.messages.slice(-5).map((item) => Object.assign({}, item, {
       content: item.content.length > 80 ? item.content.slice(0, 80) + "…" : item.content,
     }));
     renderMessages($("overview-messages"), overview, "还没有消息记录");
