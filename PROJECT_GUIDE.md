@@ -552,3 +552,20 @@ bare 的私有 IP 防护会报 `RangeError: Forbidden IP`。`server.mjs` 里给 
 5. 入口页注册 SW 用的是 `/sw.js?v=2`：URL 变了浏览器才会替换旧注册。
    如果用户浏览器里还留着旧 SW 的坏状态，硬刷新（Ctrl+Shift+R）或 DevTools → Application →
    Service Workers → Unregister 一次即可。
+
+### 开机自启与夜间开关（2026-12-20 补齐）
+
+- **开机自启**：`/data/adb/service.d/99-chroot-services.sh`（仓库副本 `deploy/99-chroot-services.sh`）。
+  Magisk 开机后以 root 执行，等 `enter-chroot.sh` 和 rootfs 就绪（最多 10 分钟），然后依次拉起
+  `cron`、`ntfy`、`qitian-board`、`cloudflared`、`ddns`、`web-proxy`、`zhixiaoshenghuo-aichat`，
+  跑一次 token 同步，最后把逐项状态写进 `/data/local/tmp/chroot-boot.log`。幂等，可手动执行。
+  之前只有 `98-sshd-delayed.sh`（只管 sshd），所以每次重启服务都得手动起——这就是上次重启后全挂的原因。
+- **夜间开关**：chroot crontab 里 `0 23 * * * stop` / `0 6 * * * start`（只针对聊天机器人）。
+  这套定时依赖 cron 守护进程，**cron 不运行等于定时全废**（2026-12-20 实测重启后 cron 没起来）。
+  现在开机脚本会先起 cron，看门狗也会兜底。
+- **看门狗**：`/root/keepalive.sh`（仓库副本 `deploy/keepalive.sh`），cron 每 5 分钟一次，
+  `status` 退出码非 0 就重新拉起；`23:00-05:59` 不碰聊天机器人（那是定时特意停的）；
+  日志 `/root/logs/keepalive.log`，只在真动手时写一行，超 2000 行自动裁剪。
+- 开机脚本支持 `FAKE_HOUR=23` 强制走夜间分支，便于不等到半夜也能验证。
+- 注意：23:00 停的是整个 `zhixiaoshenghuo-aichat` 进程，控制台 8081 也在这进程里，
+  所以夜里网页代理的登录接口（转发 `/api/login`）会跟着不可用；要分开就得把控制台拆成独立服务。
