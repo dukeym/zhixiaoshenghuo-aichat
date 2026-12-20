@@ -1,4 +1,5 @@
 import config
+import preferences
 import runtime_switches
 from datetime import datetime
 from database import Database
@@ -444,14 +445,21 @@ class AIService:
         history = [item for item in history if not self._is_pet_message(item)]
         summary = self.db.get_summary(account_id)
 
+        system_prompt = (
+            config.AI_SYSTEM_PROMPT
+            + "\n\n"
+            + config.PLAIN_TEXT_INSTRUCTION
+        )
+
+        # 人工维护的长期偏好（preferences.md），按 mtime 热加载。
+        prefs = preferences.preferences_block()
+        if prefs:
+            system_prompt += "\n\n" + prefs
+
         messages = [
             {
                 "role": "system",
-                "content": (
-                    config.AI_SYSTEM_PROMPT
-                    + "\n\n"
-                    + config.PLAIN_TEXT_INSTRUCTION
-                ),
+                "content": system_prompt,
             }
         ]
 

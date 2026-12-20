@@ -38,6 +38,8 @@ python terminal_chat.py
 
 `deepseek_api.py`：DeepSeek/MiMo/Kimi 聊天切换、重试、编码清理和 tool_call 处理。
 
+`preferences.py` / `preferences.md`：长期偏好注入。`preferences.md` 里手写规矩，启动或每轮对话都会按文件修改时间自动读入，追加到系统提示后面；改完不用重启。
+
 `weather.py`：天气查询。
 
 `web_search.py`：Kimi Basic、Kimi Pro 联网搜索兼容逻辑。
@@ -208,6 +210,14 @@ WEB_GUEST_PASSWORD=123456
 班牌账号存在 `chat_bot.db` 的 `chat_accounts` 表：`.env` 里原来的 `CHAT_* / UNIT_GUID / GUARDIAN_ID / STUDENT_* / LOGIN_GUID / DING_CORP_ID` 只在首次启动时建成 `id=default`（`owner=WEB_ADMIN_USER`）的默认账号；之后可以往表里加多个班牌账号（`owner` 填所属登录账号），`bot.py` 会为每个启用的账号分别轮询和回复，管理员在控制台能看到全部、访客只能看到自己名下的。Cookie 过期时 `chat_api.py` 会用 `authorization` 调登录接口 `V4LoginByDingUserId` 换新的 `acw_tc` 并写回数据库，另外每 `COOKIE_REFRESH_INTERVAL` 秒（默认 1500）主动刷新一次。
 
 `WEB_ADMIN_HOST` 不是 `127.0.0.1` 时必须设置 `WEB_ADMIN_PASSWORD`，否则控制台拒绝启动。公网访问沿用现有 Cloudflare Tunnel，加一条 ingress 指向 `127.0.0.1:8081` 即可；打开域名登录一次，之后 7 天内免密。
+
+## 长期偏好（preferences.md）
+
+想固定「回答别客套」「成绩只给本人看」这类规矩，直接改项目根目录的 `preferences.md`：
+
+- 一行一条，越短越好；单文件上限 4000 字，超了尾部会被截掉。
+- `preferences.py` 按文件修改时间缓存，存盘后下一轮对话自动生效，**不用重启 bot**。
+- 文件不存在或读不出来时静默跳过，不影响聊天。
 
 ## 配置和数据
 
