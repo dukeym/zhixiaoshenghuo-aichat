@@ -54,3 +54,13 @@ CHROOT.md
 
 # 本地临时脚本
 linshi.py
+
+# 本机部署脚本（/etc/init.d/ddns 依赖），不入库
+ddns_loop.sh
+
+# pip 装进仓库根目录的 venv 产物
+share/
+lib64
+
+# 改代码前手工留的备份
+*.bak-*
