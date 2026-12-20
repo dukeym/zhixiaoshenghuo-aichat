@@ -1,6 +1,6 @@
 # 智校生活 AI 聊天助手
 
-运行在钉钉智校生活电子班牌上的 Python AI 助手。程序轮询班牌聊天历史，调用 DeepSeek、Xiaomi MiMo 或 Kimi 回复，并支持 Kimi 联网搜索、天气、NBA、电子宠物、定时任务、ntfy 联系人转发和微信通知 Webhook。
+运行在钉钉智校生活电子班牌上的 Python AI 助手。程序轮询班牌聊天历史，调用 DeepSeek、Xiaomi MiMo、Kimi 或蚂蚁数科 MaaS 回复，并支持 Kimi 联网搜索、天气、NBA、电子宠物、定时任务、ntfy 联系人转发和微信通知 Webhook。
 
 完整交接说明见 [PROJECT_GUIDE.md](PROJECT_GUIDE.md)。新接手的人应先读该文件，再修改代码。
 
@@ -36,7 +36,7 @@ python terminal_chat.py
 
 `message_assembler.py`：把带续行符的连续消息拼成一条。
 
-`deepseek_api.py`：DeepSeek/MiMo/Kimi 聊天切换、重试、编码清理和 tool_call 处理。
+`deepseek_api.py`：DeepSeek/MiMo/Kimi/蚂蚁 MaaS 聊天切换、重试、编码清理和 tool_call 处理。
 
 `preferences.py` / `preferences.md`：长期偏好注入。`preferences.md` 里手写规矩，启动或每轮对话都会按文件修改时间自动读入，追加到系统提示后面；改完不用重启。
 
@@ -70,6 +70,7 @@ python terminal_chat.py
 /switch chat deepseek
 /switch chat xiaomimimo
 /switch chat kimi
+/switch chat maas
 /switch search kimi_basic
 /switch search kimi_pro
 /weather
@@ -187,7 +188,7 @@ http://127.0.0.1:8081
 
 - 概览：8 张状态卡（服务状态、轮询间隔、消息总数、今日消息、当前模型、开关数、最后一条、PID）+ 常用开关 + 最近 5 条消息（始终是最新的 5 条，首页也会自动刷新）。
 - 功能开关：AI 回复发送、联网搜索、每日天气推送、定时任务推送，改完立即生效，不用重启。
-- 聊天模型、搜索模型：DeepSeek / 小米 MiMo / Kimi，Kimi Basic / Pro，和 `/switch` 命令共用同一份状态。
+- 聊天模型、搜索模型：DeepSeek / 小米 MiMo / Kimi / 蚂蚁 MaaS，Kimi Basic / Pro，和 `/switch` 命令共用同一份状态。
 - 消息记录、运行日志：条数可下拉切换（15/30/50 条、80/200/500 行）。
 - 网页终端（仅管理员）：侧边栏内嵌 xterm.js 的 Web SSH 终端，直接打开服务器 root shell，在外面也能应急修机器；支持断线重连、调整窗口大小，最多 4 个会话，4 小时无操作自动结束，访客账号不可见也不能调用。
 - 账号：当前身份（默认「杜酉莫家长」，取 `WEB_ACCOUNT_NAME`），侧边栏底部可切换；下半部分是改密码表单，填原密码 + 两遍新密码即可，改完立即生效。

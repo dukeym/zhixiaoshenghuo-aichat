@@ -48,6 +48,7 @@ CHAT_PROVIDERS = {
     "deepseek": "DeepSeek",
     "xiaomimimo": "小米 MiMo",
     "kimi": "Kimi",
+    "maas": "蚂蚁 MaaS",
 }
 SEARCH_PROVIDERS = {
     "kimi_basic": "Kimi Basic",
@@ -462,6 +463,7 @@ def create_app(service=None, database=None, username=None, password=None, termin
             "deepseek": config.DEEPSEEK_MODEL,
             "xiaomimimo": config.MIMO_MODEL,
             "kimi": config.KIMI_MODEL,
+            "maas": config.MAAS_MODEL,
         }
         account = current_account()
         account_id = account["id"] or None
@@ -525,6 +527,7 @@ def create_app(service=None, database=None, username=None, password=None, termin
                 "DeepSeek": bool(config.DEEPSEEK_API_KEY),
                 "MiMo": bool(config.MIMO_API_KEY),
                 "Moonshot": bool(config.MOONSHOT_API_KEY),
+                "MaaS": bool(config.MAAS_API_KEY),
                 "RapidAPI NBA": bool(config.RAPIDAPI_NBA_KEY),
             },
         }
@@ -665,13 +668,15 @@ def create_app(service=None, database=None, username=None, password=None, termin
         payload = request.get_json(silent=True) or {}
         provider = str(payload.get("provider", "")).strip()
         if provider not in CHAT_PROVIDERS:
-            return jsonify({"ok": False, "error": "可选：deepseek、xiaomimimo、kimi"}), 400
+            return jsonify({"ok": False, "error": "可选：deepseek、xiaomimimo、kimi、maas"}), 400
         if service is None:
             return jsonify(
                 {"ok": False, "error": "控制台没有跟随 bot.py 启动，无法切换聊天模型"}
             ), 503
         if provider == "kimi" and not config.MOONSHOT_API_KEY:
             return jsonify({"ok": False, "error": "缺少 MOONSHOT_API_KEY"}), 400
+        if provider == "maas" and not config.MAAS_API_KEY:
+            return jsonify({"ok": False, "error": "缺少 MAAS_API_KEY"}), 400
         try:
             selected = service.deepseek.switch(provider)
         except Exception as exc:

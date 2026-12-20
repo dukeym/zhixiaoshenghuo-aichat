@@ -30,6 +30,12 @@ class DeepSeekAPI:
                 timeout=45.0,
                 max_retries=0,
             ),
+            "maas": OpenAI(
+                api_key=config.MAAS_API_KEY or "missing-maas-key",
+                base_url=config.MAAS_BASE_URL,
+                timeout=30.0,
+                max_retries=0,
+            ),
         }
         self.provider = "deepseek"
 
@@ -40,6 +46,8 @@ class DeepSeekAPI:
             raise RuntimeError("缺少 MIMO_API_KEY")
         if provider == "kimi" and not config.MOONSHOT_API_KEY:
             raise RuntimeError("缺少 MOONSHOT_API_KEY")
+        if provider == "maas" and not config.MAAS_API_KEY:
+            raise RuntimeError("缺少 MAAS_API_KEY")
         self.provider = provider
         return self.provider
 
@@ -52,6 +60,8 @@ class DeepSeekAPI:
             if self.provider == "deepseek"
             else config.MIMO_MODEL
             if self.provider == "xiaomimimo"
+            else config.MAAS_MODEL
+            if self.provider == "maas"
             else config.KIMI_MODEL
         )
 

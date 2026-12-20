@@ -81,6 +81,17 @@ MIMO_MODEL = os.getenv("MIMO_MODEL", "mimo-v2.6-flash")
 MOONSHOT_API_KEY = os.getenv("MOONSHOT_API_KEY", "")
 KIMI_MODEL = os.getenv("KIMI_MODEL", "kimi-k3")
 
+# =========================
+# 蚂蚁数科 MaaS（DTMaaS，OpenAI 兼容接口）
+# =========================
+
+MAAS_API_KEY = os.getenv("MAAS_API_KEY", "")
+MAAS_BASE_URL = os.getenv(
+    "MAAS_BASE_URL",
+    "https://maas-api.antdigital.com/v1",
+)
+MAAS_MODEL = os.getenv("MAAS_MODEL", "ling-3.2-flash")
+
 
 # =========================
 # Bot

@@ -11,7 +11,7 @@
 ```text
 智校生活班牌 ←→ bot.py
                  ├─ MessageProcessor → ChatAPI → 班牌历史/发送接口
-                 ├─ AIService → DeepSeek / MiMo / Kimi 聊天
+                 ├─ AIService → DeepSeek / MiMo / Kimi / 蚂蚁 MaaS 聊天
                  ├─ WebSearch → Kimi Basic / Kimi Pro
                  ├─ WeatherService → 天气 API
                  ├─ NBAService → ESPN site.web.api 记分牌（TheSportsDB、RapidAPI 兜底），独立于 AI
@@ -99,6 +99,7 @@ tail -f /var/log/ddns.log   # 看每次核对结果
 /switch chat deepseek
 /switch chat xiaomimimo
 /switch chat kimi
+/switch chat maas
 /switch chat
 ```
 
@@ -129,6 +130,18 @@ https://api.moonshot.cn/v1/tools/search_pro
 MOONSHOT_API_KEY=...
 KIMI_MODEL=kimi-k3
 ```
+
+### 4.0 蚂蚁数科 MaaS（DTMaaS，OpenAI 兼容）
+
+聚合平台，一个 Key 调用多家模型，按套餐 Credit 抵扣（试用包 2000 Credit，2027-01-21 到期）。接入端点与 OpenAI 兼容：
+
+```env
+MAAS_API_KEY=sk-...
+MAAS_BASE_URL=https://maas-api.antdigital.com/v1
+MAAS_MODEL=ling-3.2-flash
+```
+
+切换命令：`/switch chat maas`；可用模型 id 通过 `GET /v1/models` 查看（如 `ling-3.2-flash`、`deepseek-v4.1-flash-1214`、`minimax-m4`、`glm-5.4`、`qwen4-max`、`kimi-k3.1-pro` 等）。
 
 Kimi Key 只放在本机 `.env`，不能写入代码、README 或 Git。搜索默认使用 Kimi Basic，运行期间可用 `/switch search kimi_basic` 或 `/switch search kimi_pro` 切换；选择会保存到 SQLite 设置中，重启后恢复。
 
@@ -401,7 +414,7 @@ WEB_ADMIN_SECRET=可选，固定 session 密钥
 `.env.example` 是配置模板，`.env` 是本机真实配置，禁止提交。关键配置分为：
 
 - 班牌：`CHAT_BASE_URL`、授权信息、学生和监护人标识。
-- 聊天模型：`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`MIMO_API_KEY`、`MIMO_MODEL`、`MOONSHOT_API_KEY`、`KIMI_MODEL`。
+- 聊天模型：`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`MIMO_API_KEY`、`MIMO_MODEL`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`MAAS_API_KEY`、`MAAS_BASE_URL`、`MAAS_MODEL`。
 - 搜索：`SEARCH_ENABLED`、`SEARCH_PROVIDER`、`SEARCH_MAX_RESULTS`、`SEARCH_TIMEOUT`。
 - 运行：`POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`。班牌当前只有历史记录 HTTP 接口，没有可复用的班牌 WebSocket/SSE；默认轮询间隔 10 秒，`FAST_POLL_WINDOWS` 覆盖的高峰时段用 `FAST_POLL_INTERVAL`（3 秒）。
 - Webhook：`WECHAT_WEBHOOK_HOST`、`WECHAT_WEBHOOK_PORT`、`WECHAT_WEBHOOK_SECRET`、`WECHAT_WEBHOOK_KEYWORD`。

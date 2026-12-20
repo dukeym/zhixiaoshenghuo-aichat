@@ -1789,7 +1789,8 @@ function renderChat(data) {
     btn.addEventListener("click", () => setModel(btn.dataset.model));
   });
   $("chat-hint").textContent = "当前：" + data.chat.label + "（" + data.chat.model + "）"
-    + (data.live ? "" : "　·　控制台未随 bot.py 启动，模型切换不可用");
+    + (data.live ? "" : "　·　控制台未随 bot.py 启动，模型切换不可用")
+    + (data.keys.MaaS ? "" : "　·　缺少 MAAS_API_KEY，切换不会生效");
 }
 
 function renderSearch(data) {

@@ -45,6 +45,7 @@ COMMANDS = {
     "/switch chat deepseek": "聊天切换到 DeepSeek",
     "/switch chat xiaomimimo": "聊天切换到小米 MiMo",
     "/switch chat kimi": "聊天切换到 Kimi",
+    "/switch chat maas": "聊天切换到蚂蚁数科 MaaS",
     "/switch search kimi_basic": "搜索切换到 Kimi Basic",
     "/switch search kimi_pro": "搜索切换到 Kimi Pro（Kimi 专业搜索）",
     "/switch search exa": "搜索切换到 Exa（语义搜索，海外 API）",
@@ -135,8 +136,8 @@ MODULE_HELP = {
     ),
     "/model help": (
         "/model：查看当前聊天和搜索模型。\n"
-        "/switch chat deepseek\n/switch chat xiaomimimo\n/switch chat kimi\n"
-        "/switch search kimi_basic\n/switch search kimi_pro\n/switch search exa"
+        "/switch chat deepseek\n/switch chat xiaomimimo\n/switch chat kimi\n/switch chat maas"
+        "\n/switch search kimi_basic\n/switch search kimi_pro\n/switch search exa"
     ),
     "/stats help": "/stats：查看聊天消息数量和电子宠物统计。",
     "/nba help": NBAService.help(),
@@ -165,7 +166,7 @@ class AIService:
             "active_provider",
             "deepseek",
         )
-        if saved_provider in {"deepseek", "xiaomimimo", "kimi"}:
+        if saved_provider in {"deepseek", "xiaomimimo", "kimi", "maas"}:
             try:
                 self.deepseek.switch(saved_provider)
             except Exception as exc:
@@ -378,12 +379,15 @@ class AIService:
                 if provider == "deepseek"
                 else config.MIMO_MODEL
                 if provider == "xiaomimimo"
+                else config.MAAS_MODEL
+                if provider == "maas"
                 else config.KIMI_MODEL
             )
             names = {
                 "deepseek": "DeepSeek",
                 "xiaomimimo": "小米 MiMo",
                 "kimi": "Kimi",
+                "maas": "蚂蚁 MaaS",
             }
             return (
                 f"当前聊天模型：{names.get(provider, provider)}（{model}）\n"
@@ -399,7 +403,7 @@ class AIService:
             if len(parts) != 3 or parts[1] not in {"chat", "search"}:
                 return (
                     "用法：/switch chat deepseek、/switch chat xiaomimimo、"
-                    "/switch chat kimi；或 /switch search kimi_basic、"
+                    "/switch chat kimi、/switch chat maas；或 /switch search kimi_basic、"
                     "/switch search kimi_basic、/switch search kimi_pro"
                 )
             target = parts[2]
@@ -408,9 +412,12 @@ class AIService:
                     "deepseek": "deepseek",
                     "xiaomimimo": "xiaomimimo",
                     "kimi": "kimi",
+                    "maas": "maas",
+                    "antdigital": "maas",
+                    "ant": "maas",
                 }
                 if target not in aliases:
-                    return "聊天模型可选：deepseek、xiaomimimo、kimi"
+                    return "聊天模型可选：deepseek、xiaomimimo、kimi、maas"
                 try:
                     selected = self.deepseek.switch(aliases[target])
                     self.db.save_setting("active_provider", selected)
