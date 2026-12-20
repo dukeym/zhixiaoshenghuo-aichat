@@ -547,6 +547,8 @@ bare 的私有 IP 防护会报 `RangeError: Forbidden IP`。`server.mjs` 里给 
 3. **bare 默认每 IP 只留 10 条 keep-alive 连接**，超了回 500 并封 60 秒。正常一个 B 站首页
    几十个请求就打爆，表现是“页面能开但图片/JS 一片 500、控制台 ChunkLoadError”。
    `createBareServer` 的 `connectionLimiter.maxConnectionsPerIP` 已放宽到 512。
-4. 入口页注册 SW 用的是 `/sw.js?v=2`：URL 变了浏览器才会替换旧注册。
+4. 班牌命令 `/web` 输出使用说明（两个入口、登录方式、退出、常见故障），
+   入口地址读 `config.WEB_PROXY_URL` / `WEB_PROXY_TUNNEL_URL`，换域名只改 `.env`。
+5. 入口页注册 SW 用的是 `/sw.js?v=2`：URL 变了浏览器才会替换旧注册。
    如果用户浏览器里还留着旧 SW 的坏状态，硬刷新（Ctrl+Shift+R）或 DevTools → Application →
    Service Workers → Unregister 一次即可。

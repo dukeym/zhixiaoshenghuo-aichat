@@ -15,6 +15,29 @@ import qitian_score
 import xuekao_score
 
 
+WEB_PROXY_HELP = (
+    "网页代理：在浏览器里直接上外网，不用装任何客户端。\n"
+    "\n"
+    f"入口一 {config.WEB_PROXY_URL}\n"
+    "      家宽直连，最快，平时用这个\n"
+    f"入口二 {config.WEB_PROXY_TUNNEL_URL}\n"
+    "      Cloudflare 隧道，入口一打不开时换这个\n"
+    "\n"
+    "用法：\n"
+    "1. 打开上面任意一个地址，会先出登录页\n"
+    "2. 用控制台的账号登录（管理员 admin / 访客 jbx，同一套密码，7 天内免重复登录）\n"
+    "3. 登录后输入网址回车，或点下面的快捷入口（B站等），在新标签页打开\n"
+    "   地址栏变成 /service/xxxx 是正常的，那是加密后的真实地址\n"
+    "4. 用完点右上角「退出」，退出后代理通道立刻失效\n"
+    "\n"
+    "改密码 / 加账号：去控制台账号页，改完网页代理这边同步生效，不用改第二遍。\n"
+    "遇到问题：\n"
+    "· 一直卡在空白页 → 在那个页面按一次 Ctrl+Shift+R 硬刷新（旧缓存要换掉）\n"
+    "· 页面提示 SyntaxError → 登录过期了，回入口页重新登录\n"
+    "· 502 / 打不开 → 隧道在重连，等几秒重试，或换另一个入口\n"
+    "· 个别站点登录不了、视频不播 → 代理只转发网页请求，这类站点会拦截，属正常"
+)
+
 COMMANDS = {
     "/help": "显示所有可用命令",
     "/model": "显示当前使用的模型",
@@ -38,6 +61,7 @@ COMMANDS = {
     "/pet achievements": "查看宠物成就",
     "/today": "查看今天日期",
     "/ipconfig": "查看当前公网 IP 和校外直连地址",
+    "/web": "网页代理使用方法（在浏览器里上外网）",
     "/search 内容": "强制联网搜索指定内容",
     "/hot": "查看实时热搜（支持微博/百度/头条/B站/all）",
     "/lyrics 歌名": "查完整歌词（直连歌词库，不会被“版权”挡掉）",
@@ -117,6 +141,7 @@ MODULE_HELP = {
     "/nba help": NBAService.help(),
     "/qitian help": qitian_score.HELP,
     "/xuekao help": xuekao_score.HELP,
+    "/web help": WEB_PROXY_HELP,
 }
 
 
@@ -168,7 +193,7 @@ class AIService:
             if target:
                 return MODULE_HELP.get(
                     f"/{target} help",
-                    "没有这个模块的帮助。可用：task、weather、m、mset、search、hot、price、lyrics、qitian、xuekao、model、stats、pet。",
+                    "没有这个模块的帮助。可用：task、weather、m、mset、search、hot、price、lyrics、qitian、xuekao、model、stats、pet、web。",
                 )
             lines = ["可用命令（输入对应的 help 查看详细用法）："]
             lines.extend(
@@ -218,6 +243,9 @@ class AIService:
 
         if command == "/ipconfig":
             return self._ipconfig_reply()
+
+        if command == "/web":
+            return WEB_PROXY_HELP
 
         if command == "/today":
             return datetime.now().strftime("今天是 %Y年%m月%d日，星期%a").replace("Mon", "一").replace("Tue", "二").replace("Wed", "三").replace("Thu", "四").replace("Fri", "五").replace("Sat", "六").replace("Sun", "日")

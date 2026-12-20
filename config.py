@@ -157,6 +157,12 @@ MESSAGE_SEGMENT_MAX_CHARS = int(os.getenv("MESSAGE_SEGMENT_MAX_CHARS", "2000"))
 WEB_ADMIN_USER = os.getenv("WEB_ADMIN_USER", "admin")
 WEB_ADMIN_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "")
 WEB_ADMIN_SECRET = os.getenv("WEB_ADMIN_SECRET", "")
+# 网页代理（Ultraviolet）公网入口，/web 帮助里直接展示给用户
+WEB_PROXY_URL = os.getenv("WEB_PROXY_URL", "https://web.dukeym.sryze.cc:8443")
+WEB_PROXY_TUNNEL_URL = os.getenv(
+    "WEB_PROXY_TUNNEL_URL", "https://tunnel.dukeym.sryze.cc"
+)
+CONSOLE_URL = os.getenv("CONSOLE_URL", "https://zxsh.dukeym.sryze.cc")
 # 控制台当前绑定的班牌账号显示名（一个家长一块班牌，控件里靠它区分）
 WEB_ACCOUNT_NAME = os.getenv("WEB_ACCOUNT_NAME", "杜酉莫家长")
 # 访客登录账号：只有登录权限，看不到别的班牌账号，绑号后再单独开权限。
