@@ -43,6 +43,28 @@ cloudflared tunnel info zhixiaoshenghuo-aichat
 
 两个服务都必须运行。前者监听本机 `127.0.0.1:8080`，后者把公网 HTTPS 请求转发到该端口。两个服务的 SysV 启动脚本都使用常驻守护方式，进程退出后会自动重启。
 
+成绩中心（`score.dukeym.sryze.cc` → `127.0.0.1:8770`，代码在 `/root/qitian-board`）：
+
+```bash
+service qitian-board start
+service qitian-board stop
+service qitian-board restart
+service qitian-board status
+```
+
+`/etc/init.d/qitian-board` 和另外几个服务一样用 pgrep 判活；2026-12-19 补了开机自启（已在 `99-chroot-services.sh` 里调用）。之前重启后它没起来，就是 `score.dukeym.sryze.cc` 报 530 的原因。页面登录账号和 zxsh 控制台同一套（读 `chat_bot.db` 的 `web_users`）。
+
+班牌命令 `/qitian`（`/qitian help` 看二级用法）只对 `config.QITIAN_ALLOWED_ACCOUNTS` 里的账号开放，默认 `default`（杜酉莫家长）、`dym` / `duyoumo_gege`（杜酉莫哥哥）；`jbx` 发 `/qitian` 会回「无权查看」。要加人改这个配置或用环境变量 `QITIAN_ALLOWED_ACCOUNTS=default,dym,duyoumo_gege`。
+
+**token 失效怎么处理**：七天学堂同一账号只允许单点登录，别处登一次旧 token 就废，接口回 `401 您的账号在另一个地点登录`，表现为成绩只剩几场、分数全 `null`。token 唯一可靠来源是手机上七天学堂 App（`cc.septnet.student`）的存储 `/data/data/cc.septnet.student/databases/_ionicstorage`（表 `_ionickv`，`key='token'`），chroot 里看不到，所以用宿主机侧脚本同步：
+
+```bash
+su -c 'sh ~/qt-token-sync.sh'
+# [sync] token 已更新 -> XXXXXXXX / [sync] refresh: {"ok":true,"msg":"refreshing"}
+```
+
+脚本把 App 数据库拷进 `qitian-board/data/ionic.db`，比对 `.env` 的 `QT_TOKEN`（不同就写回），再调 `GET /api/refresh`。`~/startall.sh` 在起完服务后会跑一次，开机即同步。相关改动：`scores.load_env` 改成覆盖 `os.environ`（改 `.env` 立即生效）、`server.refresh()` 每次 `S.load_cfg()` 重读、`scores.post` 遇非 200 抛错并保留旧缓存。
+
 ## 4. 模型和搜索切换
 
 聊天模型：
@@ -99,6 +121,32 @@ SEARCH_FALLBACK_PROVIDER=kimi_pro   # 主源没结果时自动兜底
 - 主源返回空（没 key、挂了、查空）时自动用 `SEARCH_FALLBACK_PROVIDER` 再查一次，避免「搜不到」。
 - 实测（2026-12-19，同一组问题）：Exa 在「有唯一答案」的事实类查询上更快更准（邯郸天气 1.2s vs 3.6s、寒假通知 1.6s vs 7.5s、DeepSeek 价格 1.4s vs 3.7s），Kimi 在中文社区长尾内容（CSDN 一类）覆盖更广。Exa 走海外 API，手机 Termux 出口经代理反而更快（约 0.9s）。
 - **天气类查询不走搜索**：`maybe_search()` 里先判 `_looks_like_weather()`，命中就调本地 `weather.py`（Open-Meteo，摄氏、中文、直接给数值），失败才回落搜索——避免搜索源吐华氏度/英文天气站。
+
+### 4.2 歌词直查（2026-12 新增）
+
+大模型遇到「给我某某歌的歌词」一律以版权为由拒答，所以歌词改成**直查公开歌词库**，不经模型（`lyrics.py`）：
+
+```text
+/lyrics 晴天 周杰伦     # 命令
+晴天歌词                # 直接说也会自动查
+给我发一下《孤勇者》的歌词
+```
+
+三个源按顺序尝试，前一个失败自动换下一个：
+
+| 顺序 | 来源 | 特点 |
+|---|---|---|
+| 1 | QQ 音乐 `c.y.qq.com` | 简体、正版库、搜索排序最准（周杰伦这类版权曲也能出） |
+| 2 | 网易云 `music.163.com/api/cloudsearch/pc` | 简体、带艺人信息，热门新歌更全 |
+| 3 | LRCLIB `lrclib.net` | 纯文本库，中文欧美都覆盖，部分条目是繁体 |
+
+实现要点：
+
+- **选歌靠打分**，不取搜索结果第一条（网易云上「晴天」前十条全是翻唱/钢琴版）：歌名命中 +40~50、歌手命中 +60、标题带 `原唱/翻唱/伴奏/Live/童声版` 等噪声 −40、带括号的版本名 −6，同分保留搜索排名靠前的。查不到才算失败。
+- **歌词清洗**：去 LRC 时间轴与 `[ti:]` 等标签、去「词：唐恬」「录音工程 : 杨瑞代」这类制作人员行（规则是「冒号前短标签、冒号后有内容」）、去 `歌名 - 歌手 (英文名)` 标题行、去「（未经许可不得翻唱）」版权提示行；`男：/女：` 对唱标记保留。
+- **输出**：`《歌名》 - 歌手` + 空行 + 纯歌词，超过 `LYRICS_MAX_CHARS`（默认 1500）截断。班牌一条 150 字，会按原有逻辑自动分多条发。
+- **解释类不直出**：问「晴天歌词是什么意思/翻译一下」时，歌词作为参考资料塞进 system prompt 交给模型解释，模型就能正常引用而不拒答；万一模型还是回「涉及版权」，`AIService._lyrics_refusal()` 会检测出来并用歌词库结果替换。
+- 配置：`LYRICS_TIMEOUT=8`、`LYRICS_MAX_CHARS=1500`（`config.py`）。测试：`test_lyrics.py`（24 条，含打分、清洗、三源兜底、截断）。
 
 
 ## 5. 微信通知 Webhook

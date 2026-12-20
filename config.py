@@ -167,6 +167,19 @@ WEB_GUEST_NAME = os.getenv("WEB_GUEST_NAME", "访客")
 
 WEATHER_LOCATION = os.getenv("WEATHER_LOCATION", "邯郸")
 WEATHER_TIMEOUT = float(os.getenv("WEATHER_TIMEOUT", "8"))
+# 歌词直查（网易云 + LRCLIB）。班牌每条消息 150 字，歌词过长会被截断，默认 1500 字。
+LYRICS_TIMEOUT = float(os.getenv("LYRICS_TIMEOUT", "8"))
+LYRICS_MAX_CHARS = int(os.getenv("LYRICS_MAX_CHARS", "1500"))
+# /qitian 成绩查询只对这些班牌账号开放（账号 id 或短名都认）。
+# 默认只有杜酉莫的两个账号：default=杜酉莫家长，duyoumo_gege(dym)=杜酉莫哥哥；
+# jbx（冀秉轩家长）不在名单里，发 /qitian 会回“无权查看”。
+QITIAN_ALLOWED_ACCOUNTS = tuple(
+    item.strip().lower()
+    for item in os.getenv(
+        "QITIAN_ALLOWED_ACCOUNTS", "default,dym,duyoumo_gege"
+    ).split(",")
+    if item.strip()
+)
 JUHE_NBA_KEY = os.getenv("JUHE_NBA_KEY", "")
 RAPIDAPI_NBA_KEY = os.getenv("RAPIDAPI_NBA_KEY", "")
 # TheSportsDB 公开测试 key，默认 123；有自己 key 时填这里

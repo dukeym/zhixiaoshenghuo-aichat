@@ -355,7 +355,7 @@ class RelayService:
         # 0) 成绩查询：/qitian list 与 ##qitian list 都认（会被 ## 分支吃掉，所以放最前）
         if lower.startswith("/qitian") or lower.startswith("##qitian"):
             _, _, args = lower.replace("/qitian", "##qitian", 1).partition(" ")
-            return self._handle_qitian(args.strip())
+            return self._handle_qitian(account_id, args.strip(), source)
 
         # 1) ## 命令（必须放在 # 单条之前，前缀优先）
         if lower.startswith("##"):
@@ -414,10 +414,14 @@ class RelayService:
             return RelayOutcome(True, "学考查询失败：%s" % e, ok=False)
 
 
-    def _handle_qitian(self, args: str) -> RelayOutcome:
-        """/qitian list —— 刷两遍再看最新成绩"""
+    def _handle_qitian(self, account_id: str, args: str, source: dict) -> RelayOutcome:
+        """/qitian list —— 刷两遍再看最新成绩（仅白名单账号可看）"""
         try:
-            return RelayOutcome(True, qitian_score.handle(args))
+            alias = (source or {}).get("alias") or ""
+            return RelayOutcome(
+                True,
+                qitian_score.handle(args, account_id=account_id, account_alias=alias),
+            )
         except Exception as e:  # 成绩服挂了不能把互聊带崩
             logger.exception("[qitian] 处理失败")
             return RelayOutcome(True, "成绩查询失败：%s" % e, ok=False)

@@ -48,3 +48,9 @@ xuekao_cache.json
 .xuekao_cookies.json
 captcha_seed.png
 board_relay.py.bak-*
+
+# 运行环境说明（chroot 迁移），只留本地不入库
+CHROOT.md
+
+# 本地临时脚本
+linshi.py

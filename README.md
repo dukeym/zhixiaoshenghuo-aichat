@@ -82,9 +82,17 @@ python terminal_chat.py
 /nba team Lakers
 /pet
 /stats
+/lyrics 晴天 周杰伦
+/qitian
+/qitian list all
+/xuekao
 ```
 
-模块帮助：`/task help`、`/weather help`、`/nba help`、`/m help`、`/mset help`、`/search help`、`/price help`、`/model help`、`/stats help`。
+模块帮助：`/task help`、`/weather help`、`/nba help`、`/m help`、`/mset help`、`/search help`、`/price help`、`/lyrics help`、`/qitian help`、`/xuekao help`、`/model help`、`/stats help`。`/help` 只列一级命令，二级用法用 `/xxx help` 看（也支持 `/help qitian`）。
+
+歌词不走大模型（模型会以版权为由拒答），`/lyrics 歌名 歌手` 或直接说「晴天歌词」都行，实际是去 QQ 音乐 / 网易云 / LRCLIB 直查。细节见 `PROJECT_GUIDE.md` 4.2。
+
+`/qitian` 查七天学堂成绩（`/qitian help` 看二级用法），数据来自手机上的成绩中心服务 `qitian-board`（8770，公网 `score.dukeym.sryze.cc`），受 `config.QITIAN_ALLOWED_ACCOUNTS` 白名单限制：默认只有 `default`（杜酉莫家长）和 `dym` / `duyoumo_gege`（杜酉莫哥哥）能看，`jbx` 会收到「无权查看」。七天学堂 token 会因异地登录失效，失效后用手机侧脚本 `~/qt-token-sync.sh` 从 App 存储里同步最新 token。
 
 `/switch chat` 和 `/switch search` 可以查看当前选择；`/model` 同时显示聊天模型和搜索模型。Kimi 聊天使用 `MOONSHOT_API_KEY`，Kimi 搜索使用同一个 Key；Basic 和 Pro 分别对应 Kimi 的两个搜索接口。Kimi 聊天模型由 `KIMI_MODEL` 决定，默认 `kimi-k3`（`kimi-k3.1-pro` 是推理模型，慢且容易限流；`moonshot-v1-8k` 已下架）。
 

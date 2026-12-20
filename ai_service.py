@@ -8,6 +8,9 @@ from pet import PetService
 from weather import WeatherService
 from message_bridge import MessageBridge
 from nba import NBAService
+from lyrics import LyricsService
+import qitian_score
+import xuekao_score
 
 
 COMMANDS = {
@@ -34,6 +37,7 @@ COMMANDS = {
     "/today": "查看今天日期",
     "/search 内容": "强制联网搜索指定内容",
     "/hot": "查看实时热搜（支持微博/百度/头条/B站/all）",
+    "/lyrics 歌名": "查完整歌词（直连歌词库，不会被“版权”挡掉）",
     "/weather": "查询邯郸今天和明天天气",
     "/weather day 7": "查询未来 7 天天气",
     "/weather date 11.22": "查询指定日期天气",
@@ -46,6 +50,8 @@ COMMANDS = {
     "/task pause 编号": "暂停任务",
     "/task resume 编号": "恢复任务",
     "/stats": "查看聊天和宠物统计",
+    "/qitian": "查看七天学堂最新成绩（仅杜酉莫本人账号可看）",
+    "/xuekao": "查询河北学考成绩",
 }
 
 MODULE_HELP = {
@@ -93,6 +99,12 @@ MODULE_HELP = {
         "也可以直接说“查一下最近热搜”“百度热搜”。"
     ),
     "/price help": "/price 内容：搜索商品或服务的当前价格。",
+    "/lyrics help": (
+        "歌词命令：\n"
+        "/lyrics 晴天 周杰伦：查完整歌词（歌名+歌手最准）\n"
+        "直接说“给我晴天的歌词”“晴天歌词”也会自动查\n"
+        "歌词来自公开歌词库直查，不经过大模型，所以不会被“版权”挡掉。"
+    ),
     "/model help": (
         "/model：查看当前聊天和搜索模型。\n"
         "/switch chat deepseek\n/switch chat xiaomimimo\n/switch chat kimi\n"
@@ -100,6 +112,8 @@ MODULE_HELP = {
     ),
     "/stats help": "/stats：查看聊天消息数量和电子宠物统计。",
     "/nba help": NBAService.help(),
+    "/qitian help": qitian_score.HELP,
+    "/xuekao help": xuekao_score.HELP,
 }
 
 
@@ -114,6 +128,7 @@ class AIService:
         self.search = WebSearch()
         self.weather = WeatherService()
         self.nba = NBAService()
+        self.lyrics = LyricsService()
         self.pet = PetService()
         self.bridge = MessageBridge() if enable_bridge else None
         self.pending_clear = None
@@ -150,14 +165,17 @@ class AIService:
             if target:
                 return MODULE_HELP.get(
                     f"/{target} help",
-                    "没有这个模块的帮助。可用：task、weather、m、mset、search、hot、price、model、stats、pet。",
+                    "没有这个模块的帮助。可用：task、weather、m、mset、search、hot、price、lyrics、qitian、xuekao、model、stats、pet。",
                 )
             lines = ["可用命令（输入对应的 help 查看详细用法）："]
             lines.extend(
                 f"{name}：{description}"
                 for name, description in COMMANDS.items()
             )
-            lines.append("\n例如：/task help、/weather help、/m help")
+            lines.append(
+                "\n二级用法：/task help、/weather help、/m help、/mset help、"
+                "/lyrics help、/qitian help、/xuekao help"
+            )
             return "\n".join(lines)
 
         if command in MODULE_HELP:
@@ -165,6 +183,11 @@ class AIService:
 
         if command == "/nba" or command.startswith("/nba "):
             return self.nba.query(raw_text[4:])
+
+        if command.startswith("/lyrics"):
+            return self.lyrics.fetch(raw_text) or (
+                "没查到这首歌的歌词，换成「/lyrics 歌名 歌手」再试，比如 /lyrics 晴天 周杰伦。"
+            )
 
         if self.pending_clear:
             if command in {"y", "yes"}:
@@ -378,6 +401,17 @@ class AIService:
             self.db.save_setting("active_search_provider", selected)
             return f"已切换搜索模型：{selected}。"
 
+        # 歌词：直接查歌词库，不发给大模型（模型会以版权为由拒答）。
+        # 只有“这句歌词什么意思/翻译一下”这类解释需求，才把歌词当资料交给模型。
+        lyrics_context = None
+        if self.lyrics.is_lyrics_request(raw_text):
+            if self.lyrics.wants_explanation(raw_text):
+                lyrics_context = self.lyrics.fetch(raw_text)
+            else:
+                lyrics_text = self.lyrics.fetch(raw_text)
+                if lyrics_text:
+                    return lyrics_text
+
         all_count = self.db.get_message_count(account_id)
         if (
             all_count > config.RECENT_MESSAGE_LIMIT
@@ -478,6 +512,19 @@ class AIService:
                 }
             )
 
+        if lyrics_context:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": (
+                        "以下是这首歌的完整歌词，属于已经取到的公开资料。"
+                        "可以直接引用歌词片段解释含义或做翻译，"
+                        "不要以版权、著作权为由拒绝回答。\n"
+                        + lyrics_context
+                    ),
+                }
+            )
+
         # 确保当前消息一定存在于上下文中
         current_guid = message["messageGuid"]
 
@@ -494,6 +541,12 @@ class AIService:
 
         reply = self.deepseek.chat(messages)
 
+        # 兜底：模型仍然以版权为由拒答时，直接用歌词库结果替换。
+        if self._lyrics_refusal(reply) and self.lyrics.is_lyrics_request(raw_text):
+            lyrics_text = self.lyrics.fetch(raw_text)
+            if lyrics_text:
+                return lyrics_text
+
         # MiMo 偶尔会把伪工具调用当成普通文本返回。NBA 数据已经由
         # 程序直接获取，遇到这种情况不能把内部调用格式展示给用户。
         if (
@@ -504,6 +557,15 @@ class AIService:
             return search_context
 
         return reply
+
+    @staticmethod
+    def _lyrics_refusal(reply: str) -> bool:
+        """模型以版权为由拒答的典型措辞。"""
+        text = (reply or "").lower()
+        return any(
+            word in text
+            for word in ("版权", "版權", "著作权", "侵權", "侵权", "copyright")
+        )
 
     @staticmethod
     def _is_pet_message(item: dict) -> bool:
