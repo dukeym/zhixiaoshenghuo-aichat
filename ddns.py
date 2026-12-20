@@ -123,6 +123,44 @@ def ddns_record_names() -> list:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
+# 这些前缀的网卡属于 TUN/VPN（Clash、WireGuard…），而 tunl0/ip6tnl0 是内核默认的隧道占位设备，不算。
+TUN_PREFIXES = ("tun", "utun", "wg", "clash", "tailscale", "zt")
+TUN_IGNORED = {"tunl0", "ip6tnl0", "sit0"}
+NET_SYSFS = Path("/sys/class/net")
+
+
+def tunnel_interfaces() -> list:
+    """正在工作的 TUN/VPN 网卡名。
+
+    TUN 一开，所有出站流量都被劫持，探测到的"公网 IP"是代理出口 IP，写进 DNS
+    会把解析指到别的机房（真实踩过：两条 A 记录被写成 GCP 的 35.76.x.x）。
+    所以探测到这类网卡时宁可不更新——家宽真实 IP 并没有变。
+    """
+
+    names = []
+    try:
+        names = [entry.name for entry in NET_SYSFS.iterdir()]
+    except OSError:
+        try:
+            rows = Path("/proc/net/route").read_text(encoding="utf-8").splitlines()[1:]
+        except OSError:
+            return []
+        names = [row.split()[0] for row in rows if row.split()]
+
+    found = []
+    for name in names:
+        if name in TUN_IGNORED or not name.startswith(TUN_PREFIXES):
+            continue
+        try:
+            state = (NET_SYSFS / name / "operstate").read_text(encoding="utf-8").strip()
+        except OSError:
+            state = ""
+        if state and state not in ("up", "unknown"):
+            continue
+        found.append(name)
+    return sorted(found)
+
+
 def ddns_record_name() -> str:
     """DDNS 维护的第一条记录名（面板 /ipconfig 用它拼直连地址），没配就返回空串。"""
 
@@ -244,6 +282,19 @@ def main() -> int:
         return 1
 
     logger.info("当前公网 IP：%s", ip)
+
+    tunnels = tunnel_interfaces()
+    if tunnels and os.getenv("DDNS_IGNORE_TUN", "").strip().lower() != "true":
+        logger.warning(
+            "检测到 TUN/VPN 网卡（%s），探测到的 %s 可能是代理出口 IP，跳过本次更新"
+            "（家宽真实 IP 没变，不用改解析；确实要走代理更新就设 DDNS_IGNORE_TUN=true）",
+            "、".join(tunnels),
+            ip,
+        )
+        if args.print_ip:
+            print(ip)
+        return 0
+
     if args.print_ip:
         print(ip)
         return 0

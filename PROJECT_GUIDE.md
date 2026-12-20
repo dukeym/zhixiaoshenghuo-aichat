@@ -489,7 +489,14 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 - 代码：手机 chroot `/root/apps/web-proxy`（`server.mjs` + `public/index.html` + `node_modules`），
   本机源码副本 `/home/dukeym/web-proxy`（只放 `server.mjs`、`public/`）
 - 运行时：node 22（chroot 里现成），express 5 + Ultraviolet 3.2.10（页面改写）+ `@tomphttp/bare-server-node` 2.0.6（对外取数）
-- 端口：`8082` http、`8443` https；日志 `/var/log/web-proxy.log`；口令在 `/root/apps/web-proxy/.env` 的 `UV_PASSWORD`
+- 端口：`8082` http、`8443` https；日志 `/var/log/web-proxy.log`；配置在 `/root/apps/web-proxy/.env`
+- **鉴权跟控制台是同一套**：登录页交账号密码给 `http://127.0.0.1:8081/api/login`，拿回控制台签发的
+  Flask session Cookie（`session`）；之后每个请求在本地用 `WEB_ADMIN_SECRET` 验签
+  （HMAC-SHA1，key=HMAC(secret, "cookie-session")，签名覆盖 `payload.时间戳`）。所以：
+  - 控制台能登录的账号（`admin` / 访客）在网页代理一样能登，**一次登录两边通用**；
+  - 改密码只在控制台「账号」页改，网页代理不存密码；
+  - 退出（`/logout`）清掉的是同一个 Cookie；
+  - `WEB_ADMIN_SECRET` 必须和控制台 `.env` 里的一致，否则验签失败退化成每次问 `/api/session`。
 
 ```bash
 /etc/init.d/web-proxy start|stop|restart|status
@@ -520,3 +527,8 @@ bare 的私有 IP 防护会报 `RangeError: Forbidden IP`。`server.mjs` 里给 
 **Service Worker 只在安全上下文可用**：`http://局域网IP:8082` 注册不上 SW，自测要么用
 `ssh -N -L 18082:127.0.0.1:8082 -p 8023 root@192.168.1.77` 后开 `http://localhost:18082`，
 要么直接走 https 域名。
+
+**开着 VPN 也不影响这套东西**：DDNS 脚本现在会先看有没有 `tun*/utun*/wg*` 这类网卡，
+有就跳过更新（`DDNS_IGNORE_TUN=true` 可强制），因为那时探测到的是代理出口 IP
+（踩过：`home.`/`web.` 两条 A 记录被写成 GCP 的 `35.76.x.x`）；真实家宽 IP 没变，关掉代理后
+下一轮自然会核对上。直连 8443 和隧道都是入站，跟自己开不开代理无关。

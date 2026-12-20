@@ -44,13 +44,18 @@ class DdnsTest(unittest.TestCase):
         }.items():
             os.environ[name] = value
 
-    def run_main(self, *argv):
+    def run_main(self, *argv, tunnels=None):
         ip_patch = mock.patch.object(ddns, "public_ip", return_value="1.2.3.4")
         cf_patch = mock.patch.object(ddns, "Cloudflare", return_value=self.stub)
+        tun_patch = mock.patch.object(
+            ddns, "tunnel_interfaces", return_value=tunnels or []
+        )
         ip_patch.start()
         cf_patch.start()
+        tun_patch.start()
         self.addCleanup(ip_patch.stop)
         self.addCleanup(cf_patch.stop)
+        self.addCleanup(tun_patch.stop)
         with mock.patch.object(ddns.sys, "argv", ["ddns.py", *argv]):
             return ddns.main()
 
@@ -94,6 +99,37 @@ class DdnsTest(unittest.TestCase):
             ddns.ddns_record_names(), ["home.example.com", "web.example.com"]
         )
         self.assertEqual(ddns.ddns_record_name(), "home.example.com")
+
+    def test_tunnel_guard_skips_update(self):
+        """开着 Clash 这类 TUN 代理时，探测到的是代理出口 IP，不能写进解析。"""
+
+        self.stub.record = {"id": "r1", "content": "9.9.9.9"}
+        self.assertEqual(self.run_main(tunnels=["tun0"]), 0)
+        self.assertEqual(self.stub.calls, [])
+
+    def test_tunnel_guard_can_be_disabled(self):
+        os.environ["DDNS_IGNORE_TUN"] = "true"
+        self.addCleanup(os.environ.pop, "DDNS_IGNORE_TUN", None)
+        self.stub.record = {"id": "r1", "content": "9.9.9.9"}
+        self.assertEqual(self.run_main(tunnels=["tun0"]), 0)
+        self.assertEqual(self.stub.calls, [("update", "home.example.com", "1.2.3.4")])
+
+    def test_tunnel_interfaces_ignores_placeholder_devices(self):
+        """tunl0 / ip6tnl0 是内核占位设备，不能当成用户开了代理。"""
+
+        with tempfile.TemporaryDirectory() as root:
+            net = Path(root)
+            for name, state in [
+                ("tun0", "up"),
+                ("tunl0", "down"),
+                ("ip6tnl0", "down"),
+                ("eth0", "up"),
+                ("wg0", "unknown"),
+            ]:
+                (net / name).mkdir()
+                (net / name / "operstate").write_text(state, encoding="utf-8")
+            with mock.patch.object(ddns, "NET_SYSFS", net):
+                self.assertEqual(ddns.tunnel_interfaces(), ["tun0", "wg0"])
 
 
 class CloudflareCallTest(unittest.TestCase):
