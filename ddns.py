@@ -116,10 +116,18 @@ def current_public_ip(ttl: int = 30) -> str:
     return ip
 
 
-def ddns_record_name() -> str:
-    """DDNS 维护的那条记录名，没配就返回空串。"""
+def ddns_record_names() -> list:
+    """DDNS 维护的记录名列表，支持逗号分隔多条（home.a.com,web.a.com）。"""
 
-    return os.getenv("DDNS_RECORD", "").strip()
+    raw = os.getenv("DDNS_RECORD", "")
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def ddns_record_name() -> str:
+    """DDNS 维护的第一条记录名（面板 /ipconfig 用它拼直连地址），没配就返回空串。"""
+
+    names = ddns_record_names()
+    return names[0] if names else ""
 
 
 class Cloudflare:
@@ -192,6 +200,33 @@ def save_state(name: str, ip: str):
         logger.warning("写入本地状态失败（不影响解析）：%s", exc)
 
 
+def sync_record(client, zone_id, record_name, ip, proxied, ttl, dry_run=False) -> bool:
+    """把一条 A 记录同步到 ip。返回 True 表示确实改动了（或 dry-run 下会改动）。"""
+
+    record = client.find_record(zone_id, record_name)
+
+    if record is None:
+        if dry_run:
+            logger.info("[dry-run] 记录不存在，将新建 %s → %s", record_name, ip)
+            return True
+        client.create_record(zone_id, record_name, ip, proxied, ttl)
+        logger.info("已新建 A 记录 %s → %s", record_name, ip)
+        return True
+
+    if record["content"] == ip:
+        logger.info("%s 已经是 %s，不需要改", record_name, ip)
+        return False
+
+    if dry_run:
+        logger.info("[dry-run] 将把 %s 从 %s 改为 %s", record_name, record["content"], ip)
+        return True
+
+    old = record["content"]
+    client.update_record(zone_id, record["id"], record_name, ip, proxied, ttl)
+    logger.info("已更新 %s：%s → %s", record_name, old, ip)
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Cloudflare DDNS 更新器")
     parser.add_argument("--dry-run", action="store_true", help="只打印结果，不修改解析")
@@ -214,20 +249,22 @@ def main() -> int:
         return 0
 
     token = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-    record_name = os.getenv("DDNS_RECORD", "").strip()
+    record_names = ddns_record_names()
     zone_name = os.getenv("CLOUDFLARE_ZONE", "").strip()
 
     if not token:
         logger.error("缺少 CLOUDFLARE_API_TOKEN，请在 .env 里补上（权限 Zone.DNS:Edit）")
         return 2
-    if not record_name:
+    if not record_names:
         logger.error("缺少 DDNS_RECORD，例如 DDNS_RECORD=home.example.com")
         return 2
     if not zone_name and not os.getenv("CLOUDFLARE_ZONE_ID", "").strip():
         logger.error("缺少 CLOUDFLARE_ZONE 或 CLOUDFLARE_ZONE_ID")
         return 2
 
-    if not args.force and load_state().get(record_name) == ip:
+    state = load_state()
+    pending = [name for name in record_names if args.force or state.get(name) != ip]
+    if not pending:
         logger.info("IP 没有变化，跳过更新")
         return 0
 
@@ -237,31 +274,22 @@ def main() -> int:
     client = Cloudflare(token, session)
     try:
         zone_id = client.zone_id(zone_name)
-        record = client.find_record(zone_id, record_name)
-
-        if record is None:
-            if args.dry_run:
-                logger.info("[dry-run] 记录不存在，将新建 %s → %s", record_name, ip)
-                return 0
-            client.create_record(zone_id, record_name, ip, proxied, ttl)
-            logger.info("已新建 A 记录 %s → %s", record_name, ip)
-        elif record["content"] == ip:
-            logger.info("Cloudflare 上已经是 %s，不需要改", ip)
-        elif args.dry_run:
-            logger.info(
-                "[dry-run] 将把 %s 从 %s 改为 %s", record_name, record["content"], ip
-            )
-            return 0
-        else:
-            old = record["content"]
-            client.update_record(zone_id, record["id"], record_name, ip, proxied, ttl)
-            logger.info("已更新 %s：%s → %s", record_name, old, ip)
     except RuntimeError as exc:
         logger.error("%s", exc)
         return 1
 
-    save_state(record_name, ip)
-    return 0
+    code = 0
+    for record_name in pending:
+        try:
+            changed = sync_record(client, zone_id, record_name, ip, proxied, ttl, args.dry_run)
+        except RuntimeError as exc:
+            logger.error("%s：%s", record_name, exc)
+            code = 1
+            continue
+        if changed and not args.dry_run:
+            save_state(record_name, ip)
+
+    return code
 
 
 if __name__ == "__main__":

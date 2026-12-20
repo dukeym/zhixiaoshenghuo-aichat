@@ -74,6 +74,27 @@ class DdnsTest(unittest.TestCase):
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.stub.calls, [("create", "home.example.com", "1.2.3.4")])
 
+    def test_updates_multiple_records(self):
+        """DDNS_RECORD 支持逗号分隔多条，home 和 web 一起维护。"""
+
+        os.environ["DDNS_RECORD"] = "home.example.com, web.example.com"
+        self.stub.record = {"id": "r1", "content": "9.9.9.9"}
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(
+            self.stub.calls,
+            [
+                ("update", "home.example.com", "1.2.3.4"),
+                ("update", "web.example.com", "1.2.3.4"),
+            ],
+        )
+
+    def test_record_names_parsing(self):
+        os.environ["DDNS_RECORD"] = " home.example.com , ,web.example.com "
+        self.assertEqual(
+            ddns.ddns_record_names(), ["home.example.com", "web.example.com"]
+        )
+        self.assertEqual(ddns.ddns_record_name(), "home.example.com")
+
 
 class CloudflareCallTest(unittest.TestCase):
     """回归测试：正常响应用的是 success 字段，不能被误判成失败。"""

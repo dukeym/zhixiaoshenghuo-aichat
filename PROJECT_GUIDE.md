@@ -80,6 +80,17 @@ tail -f /var/log/ddns.log   # 看每次核对结果
 
 面板上 `/ipconfig` 走的是同一套探测（`ddns.current_public_ip()`，带 30 秒缓存），直接回公网 IP + 直连地址；实现在 `ai_service.AIService._ipconfig_reply()`。
 
+**2026-12-20 扩成多条记录**：`DDNS_RECORD` 支持逗号分隔，例如
+`DDNS_RECORD=home.dukeym.sryze.cc,web.dukeym.sryze.cc`，`ddns.py` 会逐条核对、各自记状态；
+`ddns_record_name()` 仍返回第一条，面板 `/ipconfig` 不受影响（`test_ddns` 里有两条回归用例）。
+
+`web.` 这条给网页代理用（见第 13 节）：**A 记录 + 灰云**，配合 8443 直连和 acme 证书；
+代理的隧道入口另开一条 `tunnel.dukeym.sryze.cc`（CNAME 到隧道 + 橙云），两条互不影响。
+
+**踩坑提醒**：手机上如果开着 Clash 一类的 TUN 代理（`/proc/net/route` 里出现 `tun0`），
+`ddns.py` 探到的“公网 IP”是代理出口地址（如 GCP 的 `35.76.162.60`），会把 A 记录写成错的，
+家里宽带的真实 IP 反而没有了。这时先关掉代理再让 ddns 跑一次；`curl ifconfig.me` 之类同样被污染，别拿它当依据。
+
 ## 4. 模型和搜索切换
 
 聊天模型：
@@ -469,3 +480,43 @@ curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
 ## 12. 接手顺序
 
 先读本文件和 README，再读 `config.py`、`bot.py`、`ai_service.py`。涉及模型时读 `deepseek_api.py` 和 `web_search.py`；涉及微信转发时读 `wechat_webhook.py`、`message_sender.py` 和 Cloudflare Tunnel 配置。
+
+## 13. 网页代理（web-proxy，2026-12-20）
+
+给学校机房这类屏蔽了视频站的环境用：机房浏览器打开一个 https 页面，页面由**手机**替它去取目标站，
+机房电脑只跟手机通信。不是远程浏览器截图流，也不动机房电脑的代理设置。
+
+- 代码：手机 chroot `/root/apps/web-proxy`（`server.mjs` + `public/index.html` + `node_modules`），
+  本机源码副本 `/home/dukeym/web-proxy`（只放 `server.mjs`、`public/`）
+- 运行时：node 22（chroot 里现成），express 5 + Ultraviolet 3.2.10（页面改写）+ `@tomphttp/bare-server-node` 2.0.6（对外取数）
+- 端口：`8082` http、`8443` https；日志 `/var/log/web-proxy.log`；口令在 `/root/apps/web-proxy/.env` 的 `UV_PASSWORD`
+
+```bash
+/etc/init.d/web-proxy start|stop|restart|status
+tail -f /var/log/web-proxy.log
+```
+
+**两条入口，各管一段**：
+
+| 域名 | DNS | 走法 | 适用 |
+|---|---|---|---|
+| `web.dukeym.sryze.cc` | A + 灰云 | 家宽 8443 直连，acme.sh（DNS-01，Let's Encrypt）签的证书 | 看视频，延迟低 |
+| `tunnel.dukeym.sryze.cc` | CNAME → 隧道 + 橙云 | cloudflared 隧道转 `127.0.0.1:8082` | 免端口映射、免证书，海外/异地随手用 |
+
+证书续期由 acme.sh 自己装到 `/root/apps/web-proxy/certs/`，续期后回调 `/etc/init.d/web-proxy restart`。
+
+**三个必须记住的补丁/坑**：
+
+1. express 5 不接受 `app.get("*")`，catch-all 必须用 `app.use((req,res)=>…)`。
+2. bare 的方法名是 `shouldRoute()` / `routeRequest()` / `routeUpgrade()`，不是 `route`。
+3. bare 默认 `setHost:false` 会去掉 `Host` 头，B 站/Cloudflare 前置站点直接 400；`node_modules/@tomphttp/bare-server-node/dist/requestUtil.js`
+   里 3 处 `setHost: false` 要改成 `true`（原文件存 `.orig`）。**重新 npm install 后必须重打。**
+
+**家里的 fake-ip 会让 bare 全站 500**：手机若开着 Clash 类 TUN，域名都解析成 `198.18.x.x`，
+bare 的私有 IP 防护会报 `RangeError: Forbidden IP`。`server.mjs` 里给 `createBareServer` 传了自定义
+`filterRemote` / `lookup`，只放行 `198.18.0.0/15`（路由器会把假地址还原成真实目标），真内网段仍拦；
+`UV_ALLOW_FAKE_IP=0` 可关掉这个放行。
+
+**Service Worker 只在安全上下文可用**：`http://局域网IP:8082` 注册不上 SW，自测要么用
+`ssh -N -L 18082:127.0.0.1:8082 -p 8023 root@192.168.1.77` 后开 `http://localhost:18082`，
+要么直接走 https 域名。
