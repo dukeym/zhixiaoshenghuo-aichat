@@ -88,7 +88,10 @@ python terminal_chat.py
 /qitian
 /qitian list all
 /xuekao
+/ipconfig
 ```
+
+`/ipconfig` 直接探测当前出口公网 IP（绕过代理，缓存 30 秒），并顺带给出 `home.dukeym.sryze.cc` 的校外直连地址，方便在面板上确认 IP 有没有变。
 
 模块帮助：`/task help`、`/weather help`、`/nba help`、`/m help`、`/mset help`、`/search help`、`/price help`、`/lyrics help`、`/qitian help`、`/xuekao help`、`/model help`、`/stats help`。`/help` 只列一级命令，二级用法用 `/xxx help` 看（也支持 `/help qitian`）。
 

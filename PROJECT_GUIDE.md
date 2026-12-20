@@ -78,6 +78,8 @@ tail -f /var/log/ddns.log   # 看每次核对结果
 
 取 IP 时 `trust_env=False`，避免走 Clash 代理拿到代理出口地址把记录写错。
 
+面板上 `/ipconfig` 走的是同一套探测（`ddns.current_public_ip()`，带 30 秒缓存），直接回公网 IP + 直连地址；实现在 `ai_service.AIService._ipconfig_reply()`。
+
 ## 4. 模型和搜索切换
 
 聊天模型：

@@ -54,6 +54,7 @@ import ipaddress
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import requests
@@ -94,6 +95,31 @@ def public_ip(session: requests.Session) -> str:
         except Exception as exc:  # 单个源失败就换下一个
             errors.append(f"{url} → {exc}")
     raise RuntimeError("获取公网 IP 失败：" + "；".join(errors))
+
+
+# 命令里连续点几次不用每次都去问公共接口，缓存 30 秒。
+_ip_cache = {"ip": "", "at": 0.0}
+
+
+def current_public_ip(ttl: int = 30) -> str:
+    """给命令/面板用的便捷入口：直连探测当前出口公网 IP（带缓存）。"""
+
+    now = time.time()
+
+    if _ip_cache["ip"] and now - _ip_cache["at"] < ttl:
+        return _ip_cache["ip"]
+
+    ip = public_ip(make_session())
+    _ip_cache["ip"] = ip
+    _ip_cache["at"] = now
+
+    return ip
+
+
+def ddns_record_name() -> str:
+    """DDNS 维护的那条记录名，没配就返回空串。"""
+
+    return os.getenv("DDNS_RECORD", "").strip()
 
 
 class Cloudflare:

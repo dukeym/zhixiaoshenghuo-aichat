@@ -1,4 +1,5 @@
 import config
+import ddns
 import preferences
 import runtime_switches
 from datetime import datetime
@@ -36,6 +37,7 @@ COMMANDS = {
     "/pet sign": "每日签到，领取金币和经验",
     "/pet achievements": "查看宠物成就",
     "/today": "查看今天日期",
+    "/ipconfig": "查看当前公网 IP 和校外直连地址",
     "/search 内容": "强制联网搜索指定内容",
     "/hot": "查看实时热搜（支持微博/百度/头条/B站/all）",
     "/lyrics 歌名": "查完整歌词（直连歌词库，不会被“版权”挡掉）",
@@ -213,6 +215,9 @@ class AIService:
                 return "当前没有电子宠物。"
             self.pending_clear = "pet"
             return "确定要删除电子宠物及其全部数据吗？回复 y 确认，n 取消。"
+
+        if command == "/ipconfig":
+            return self._ipconfig_reply()
 
         if command == "/today":
             return datetime.now().strftime("今天是 %Y年%m月%d日，星期%a").replace("Mon", "一").replace("Tue", "二").replace("Wed", "三").replace("Thu", "四").replace("Fri", "五").replace("Sat", "六").replace("Sun", "日")
@@ -574,6 +579,24 @@ class AIService:
             word in text
             for word in ("版权", "版權", "著作权", "侵權", "侵权", "copyright")
         )
+
+    def _ipconfig_reply(self) -> str:
+        """面板上 /ipconfig：当前公网 IP + 校外直连入口。"""
+
+        try:
+            ip = ddns.current_public_ip()
+        except Exception as exc:  # 网络不通、接口全挂
+            return f"公网 IP 查询失败：{exc}"
+
+        lines = [f"当前公网 IP：{ip}"]
+
+        record = ddns.ddns_record_name()
+        if record:
+            lines.append(f"DDNS 记录：{record}")
+            lines.append(f"控制台直连：http://{record}:8081")
+            lines.append(f"成绩服务：http://{record}:8770")
+
+        return "\n".join(lines)
 
     @staticmethod
     def _is_pet_message(item: dict) -> bool:
