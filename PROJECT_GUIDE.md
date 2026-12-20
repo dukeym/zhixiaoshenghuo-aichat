@@ -532,3 +532,21 @@ bare 的私有 IP 防护会报 `RangeError: Forbidden IP`。`server.mjs` 里给 
 有就跳过更新（`DDNS_IGNORE_TUN=true` 可强制），因为那时探测到的是代理出口 IP
 （踩过：`home.`/`web.` 两条 A 记录被写成 GCP 的 `35.76.x.x`）；真实家宽 IP 没变，关掉代理后
 下一轮自然会核对上。直连 8443 和隧道都是入站，跟自己开不开代理无关。
+
+**点快捷方式后新标签页卡在 about:blank / 页面里一堆 500（2026-12-20 排查结论）**
+
+1. **Ultraviolet 必须用 2.0.0**。3.2.x 换成了 bare-mux + SharedWorker：SW 要向“已打开的页面”
+   要 MessagePort，拿不到就一直等，新标签页永远停在 about:blank；机房场景只留一个代理标签页，
+   必然踩到。2.0.0 的 bare 地址写在 `uv.config.js` 的 `bare:` 里，逻辑全在 SW 内部，稳。
+   产物直接放在 `/root/apps/web-proxy/uv2-static/`（`npm i @titaniumnetwork-dev/ultraviolet@2.0.0`
+   后把 `dist/` 拷过去），`UV_DIR` 指向它。
+2. **`/bare/` 不能靠登录 Cookie 鉴权**。UV 的 bare 客户端在 SW 里写死了 `credentials:"omit"`，
+   Cookie 带不上，会 401 回一段 HTML，SW 里 `JSON.parse` 失败 → 页面显示 `Code: SyntaxError`。
+   现在 bare 挂在 `/bare/<UV_BARE_TOKEN>/`，令牌在 `.env`；`uv.config.js` 由服务端动态生成
+   （只在登录后可取），外面的人不知道路径。
+3. **bare 默认每 IP 只留 10 条 keep-alive 连接**，超了回 500 并封 60 秒。正常一个 B 站首页
+   几十个请求就打爆，表现是“页面能开但图片/JS 一片 500、控制台 ChunkLoadError”。
+   `createBareServer` 的 `connectionLimiter.maxConnectionsPerIP` 已放宽到 512。
+4. 入口页注册 SW 用的是 `/sw.js?v=2`：URL 变了浏览器才会替换旧注册。
+   如果用户浏览器里还留着旧 SW 的坏状态，硬刷新（Ctrl+Shift+R）或 DevTools → Application →
+   Service Workers → Unregister 一次即可。
