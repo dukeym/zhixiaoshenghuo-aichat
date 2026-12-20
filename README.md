@@ -211,6 +211,17 @@ WEB_GUEST_PASSWORD=123456
 
 `WEB_ADMIN_HOST` 不是 `127.0.0.1` 时必须设置 `WEB_ADMIN_PASSWORD`，否则控制台拒绝启动。公网访问沿用现有 Cloudflare Tunnel，加一条 ingress 指向 `127.0.0.1:8081` 即可；打开域名登录一次，之后 7 天内免密。
 
+## 域名与 DDNS
+
+`home.dukeym.sryze.cc` 是家里公网 IP 的直连入口（Cloudflare 上是一条 **DNS only 的 A 记录**，不走橙云），用来从校外按端口访问：
+
+- `http://home.dukeym.sryze.cc:8081/` 网页控制台
+- `http://home.dukeym.sryze.cc:8770/health` 成绩服务
+
+家宽是动态 IP，`ddns.py` 每 5 分钟核对一次出口 IP，变了才改 Cloudflare（IP 未变不碰接口）。手机上由 `/etc/init.d/ddns` 拉起 `ddns_loop.sh` 常驻，`startall.sh` 里已包含它。
+
+**注意**：这条走 HTTP 明文，登录密码在公网上是裸传的，日常用请走 `https://zxsh.dukeym.sryze.cc` 那条隧道；DDNS 这条只当机房里隧道被墙/太慢时的备用入口。
+
 ## 长期偏好（preferences.md）
 
 想固定「回答别客套」「成绩只给本人看」这类规矩，直接改项目根目录的 `preferences.md`：

@@ -109,8 +109,13 @@ class Cloudflare:
             payload = response.json()
         except ValueError:
             raise RuntimeError(f"Cloudflare 返回了非 JSON 内容：HTTP {response.status_code}")
-        if not payload.get("ok"):
-            raise RuntimeError(f"Cloudflare API 报错：{payload.get('errors')}")
+        if not payload.get("success"):
+            # Cloudflare 的统一返回字段是 success；这里早期误写成 ok，
+            # 导致每次正常响应都被当成失败（报错内容为空的 []）。
+            raise RuntimeError(
+                f"Cloudflare API 报错：{payload.get('errors')}"
+                f" (HTTP {response.status_code})"
+            )
         return payload["result"]
 
     def zone_id(self, zone_name: str) -> str:

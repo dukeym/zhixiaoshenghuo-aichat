@@ -75,5 +75,42 @@ class DdnsTest(unittest.TestCase):
         self.assertEqual(self.stub.calls, [("create", "home.example.com", "1.2.3.4")])
 
 
+class CloudflareCallTest(unittest.TestCase):
+    """回归测试：正常响应用的是 success 字段，不能被误判成失败。"""
+
+    class FakeSession:
+        def __init__(self, payload, status=200):
+            self.payload = payload
+            self.status_code = status
+            self.headers = {}
+
+        def request(self, method, url, **kwargs):
+            class Resp:
+                status_code = self.status_code
+
+                def json(inner):
+                    return self.payload
+
+            return Resp()
+
+    def test_success_payload(self):
+        client = ddns.Cloudflare(
+            "token", self.FakeSession({"success": True, "result": [{"id": "1"}]})
+        )
+
+        self.assertEqual(client.call("GET", "/zones"), [{"id": "1"}])
+
+    def test_error_payload(self):
+        client = ddns.Cloudflare(
+            "token",
+            self.FakeSession({"success": False, "errors": [{"message": "no"}]}, 403),
+        )
+
+        with self.assertRaises(RuntimeError) as ctx:
+            client.call("GET", "/zones")
+
+        self.assertIn("no", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

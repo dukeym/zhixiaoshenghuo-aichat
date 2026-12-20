@@ -65,6 +65,19 @@ su -c 'sh ~/qt-token-sync.sh'
 
 脚本把 App 数据库拷进 `qitian-board/data/ionic.db`，比对 `.env` 的 `QT_TOKEN`（不同就写回），再调 `GET /api/refresh`。`~/startall.sh` 在起完服务后会跑一次，开机即同步。相关改动：`scores.load_env` 改成覆盖 `os.environ`（改 `.env` 立即生效）、`server.refresh()` 每次 `S.load_cfg()` 重读、`scores.post` 遇非 200 抛错并保留旧缓存。
 
+### 3.1 DDNS：home.dukeym.sryze.cc（2026-12 新增）
+
+给校外直连用的 A 记录（DNS only，`proxied=false`），指向家宽公网 IP。`ddns.py` 负责维护，手机侧由 `/etc/init.d/ddns` 起一个 `ddns_loop.sh` 常驻循环，每 300 秒跑一次。
+
+```
+/etc/init.d/ddns status     # 看守护进程
+tail -f /var/log/ddns.log   # 看每次核对结果
+```
+
+**2026-12-20 修的一个 bug**：`Cloudflare.call()` 里把成功判定写成了 `payload.get("ok")`，而 Cloudflare 的字段是 `success`，导致每次正常响应都被当成失败、报 `Cloudflare API 报错：[]`，A 记录从来没建成。改成 `success` 后恢复正常，并补了两条回归测试（`test_ddns.CloudflareCallTest`）。
+
+取 IP 时 `trust_env=False`，避免走 Clash 代理拿到代理出口地址把记录写错。
+
 ## 4. 模型和搜索切换
 
 聊天模型：
