@@ -569,3 +569,15 @@ bare 的私有 IP 防护会报 `RangeError: Forbidden IP`。`server.mjs` 里给 
 - 开机脚本支持 `FAKE_HOUR=23` 强制走夜间分支，便于不等到半夜也能验证。
 - 注意：23:00 停的是整个 `zhixiaoshenghuo-aichat` 进程，控制台 8081 也在这进程里，
   所以夜里网页代理的登录接口（转发 `/api/login`）会跟着不可用；要分开就得把控制台拆成独立服务。
+
+### 网页代理的两个入口与控制台入口（2026-12-20）
+
+- 入口：`https://web.dukeym.sryze.cc:8443`（家宽直连，最快）、`https://tunnel.dukeym.sryze.cc`（Cloudflare 隧道，443，任何网络都能开）。
+- 两个页面的右上角都有「直连 / 隧道」小胶囊，当前所在的那条高亮，另一条可直接点过去；
+  登录页和入口页都有。`.env` 里 `DIRECT_URL` / `TUNNEL_URL` / `COOKIE_DOMAIN` 可改。
+- **登录状态跨入口共用**：代理写入的 Cookie 带 `Domain=.dukeym.sryze.cc`，所以在隧道登录完，
+  切到 8443 直连不用再登一次（实测 200）。副作用是控制台 `zxsh.dukeym.sryze.cc` 也能读到这枚
+  Cookie，等于一次登录三站通用。
+- 控制台侧边栏新增两个外链入口：「网页代理」「网页代理·隧道」，新标签页打开，省得记网址。
+- 注意：`sw.js` 的 Service Worker 是按 origin 注册的，切换入口后代理页需要重新激活一次
+  （入口页会自动 register，等状态条变成「代理已就绪」再点快捷入口）。
