@@ -69,6 +69,8 @@ class NBAService:
     }
 
     _cache: dict[str, tuple[float, object]] = {}
+    # 每个源最近一次失败原因，全挂时拼进回复，方便远程判断是网络还是接口变了
+    _diag: dict[str, str] = {}
 
     def __init__(self):
         self.session = requests.Session()
@@ -135,7 +137,7 @@ class NBAService:
         if fallback:
             return fallback
         if not reachable:
-            return "NBA 接口暂时无法连接，请稍后重试。"
+            return f"NBA 接口暂时无法连接{self._fail_reason()}，请稍后重试。"
         return f"最近 {self.LATEST_LOOKBACK} 天没有找到已结束的 NBA 比赛。"
 
     def today_result(self):
@@ -175,7 +177,7 @@ class NBAService:
             if matched:
                 return self._format_events(day, matched, f"球队：{keyword}")
         if not reachable:
-            return "NBA 接口暂时无法连接，请稍后重试。"
+            return f"NBA 接口暂时无法连接{self._fail_reason()}，请稍后重试。"
         return f"最近 {self.LOOKBACK_DAYS} 天没有找到包含“{keyword}”的 NBA 比赛。"
 
     def _latest_from_tsdb(self):
@@ -190,25 +192,69 @@ class NBAService:
 
     # ---------- 数据源 ----------
 
-    def _fetch_json(self, url, params=None, headers=None, attempts=1):
+    def _fetch_json(self, url, params=None, headers=None, attempts=2, tag=""):
+        """取 JSON。
+
+        先按系统环境走（手机上可能挂着代理，HTTP(S)_PROXY 会生效），
+        失败再显式绕过代理重试；两条路都试过才判死刑，并把原因记下来。
+        """
+        timeout = getattr(config, "SEARCH_TIMEOUT", 12) or 12
+        # 总预算压在两倍超时内，别把班牌的其它消息一起堵住
+        deadline = time.monotonic() + timeout * 2
+        last = ""
         for attempt in range(attempts):
-            try:
-                response = requests.get(
-                    url,
-                    params=params,
-                    headers=headers or {"User-Agent": "ai-chat-bot"},
-                    timeout=config.SEARCH_TIMEOUT,
-                )
-                response.raise_for_status()
-                return response.json()
-            except Exception:
-                if attempt + 1 < attempts:
-                    time.sleep(0.5 * (attempt + 1))
+            for trust_env in (True, False):
+                try:
+                    response = requests.get(
+                        url,
+                        params=params,
+                        headers=headers or {"User-Agent": "ai-chat-bot"},
+                        timeout=timeout,
+                        proxies=None if trust_env else {"http": None, "https": None},
+                    )
+                    response.raise_for_status()
+                    self._diag.pop(tag, None)
+                    return response.json()
+                except Exception as exc:  # noqa: BLE001
+                    last = self._short_error(exc)
+            if attempt + 1 >= attempts or time.monotonic() > deadline:
+                break
+            time.sleep(0.5 * (attempt + 1))
+        if tag:
+            self._diag[tag] = last
         return None
+
+    @staticmethod
+    def _short_error(exc):
+        """把异常压成一句人话，贴在回复里给运维看。"""
+        text = str(exc)
+        if "getaddrinfo" in text or "Name or service not known" in text:
+            return "DNS 解析失败"
+        if isinstance(exc, requests.exceptions.ProxyError):
+            return "代理连接失败"
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+        if code:
+            return f"HTTP {code}"
+        if isinstance(exc, requests.exceptions.SSLError):
+            return "TLS 握手失败"
+        if isinstance(exc, requests.exceptions.Timeout) or "timed out" in text.lower():
+            return "超时"
+        if isinstance(exc, requests.exceptions.ConnectionError):
+            return "连接被拒/不通"
+        return type(exc).__name__
+
+    def _fail_reason(self):
+        """全源失败时返回一句可读的原因。"""
+        if not self._diag:
+            return ""
+        bits = "；".join(f"{key} {value}" for key, value in self._diag.items())
+        return f"（{bits}）"
 
     def _espn_day(self, target):
         for url in self.ESPN_URLS:
-            payload = self._fetch_json(url, params={"dates": target.strftime("%Y%m%d")})
+            payload = self._fetch_json(
+                url, params={"dates": target.strftime("%Y%m%d")}, tag="ESPN"
+            )
             if payload is not None:
                 return payload.get("events") or []
         return None
@@ -220,7 +266,9 @@ class NBAService:
         if cached and now - cached[0] < self.CACHE_TTL:
             return cached[1]
         token = config.THESPORTSDB_KEY or "123"
-        payload = self._fetch_json(f"{self.TSDB_BASE}/{token}/{path}", params=params)
+        payload = self._fetch_json(
+            f"{self.TSDB_BASE}/{token}/{path}", params=params, tag="TheSportsDB"
+        )
         if payload is None:
             return None
         events = [self._normalize_tsdb(item) for item in payload.get("events") or []]
@@ -256,7 +304,8 @@ class NBAService:
                 )
                 response.raise_for_status()
                 return (response.json().get("response") or {}).get("Events") or []
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
+                self._diag["RapidAPI"] = self._short_error(exc)
                 if attempt < 1:
                     time.sleep(0.5)
         return None
