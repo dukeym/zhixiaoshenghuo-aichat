@@ -144,7 +144,7 @@ class NBAService:
         day = self._us_today()
         events = self._day_events(day)
         if events is None:
-            return "NBA 接口暂时无法连接，请稍后重试。"
+            return f"NBA 接口暂时无法连接{self._fail_reason()}，请稍后重试。"
         if not events:
             return f"美国时间 {day.isoformat()} 没有 NBA 比赛。"
         return self._format_events(day, events, "今天")
@@ -152,7 +152,7 @@ class NBAService:
     def _date_result(self, target):
         events = self._day_events(target)
         if events is None:
-            return "NBA 接口暂时无法连接，请稍后重试。"
+            return f"NBA 接口暂时无法连接{self._fail_reason()}，请稍后重试。"
         if not events:
             events = [event for event in (self._tsdb_recent() or [])
                       if self._event_day(event) == target]
