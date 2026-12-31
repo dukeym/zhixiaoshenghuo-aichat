@@ -53,7 +53,9 @@ CACHE_FILE = HERE / "xuekao_cache.json"
 COOKIE_FILE = HERE / ".xuekao_cookies.json"
 
 CACHE_TTL = 30 * 86400         # 学考成绩公布后不变，缓存 30 天
-MAX_TRIES = 3                  # 自动识别只试 3 张（tesseract 对这套字体基本无效）
+MAX_TRIES = 3                  # 显式指定 tries 时用；班牌默认走下面的自动刷新
+AUTO_MAX_IMAGES = 80           # 自动刷新最多认多少张验证码
+AUTO_BUDGET = 90               # 自动刷新最多耗多少秒（bot 单线程，不能无限堵）
 PENDING_TTL = 600              # /xuekao new 之后 10 分钟内有效
 
 _lock = threading.Lock()
@@ -94,6 +96,12 @@ def _write_json(path: Path, data) -> None:
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     os.chmod(tmp, 0o600)
     tmp.replace(path)
+
+
+def clean_alias(text: str) -> str:
+    """短名统一小写，只留 2–12 位字母数字下划线。不合法返回空串。"""
+    t = (text or "").strip().lower()
+    return t if re.fullmatch(r"[a-z0-9_\-]{2,12}", t) else ""
 
 
 def load_profile(alias: str):
@@ -258,21 +266,31 @@ def solve_captcha(png: bytes):
 # ---------------------------------------------------------------- 查询
 
 
-def query(name: str, ticket: str, idcard: str, tries: int = MAX_TRIES):
-    """返回 dict：{ok, msg, rows, tries, captcha}（rows 是 [{taskName, subjects:{科目:等级}}]）。"""
+def query(name: str, ticket: str, idcard: str, tries: int = 0,
+          budget: float = AUTO_BUDGET, max_images: int = AUTO_MAX_IMAGES):
+    """返回 dict：{ok, msg, rows, tries, captcha}（rows 是 [{taskName, subjects:{科目:等级}}]）。
+
+    tries=0（默认）= 自动刷新：认出不对就换一张新验证码继续，直到成功、
+    用满 max_images 张或超出 budget 秒；tries>0 则只试固定张数。
+    服务端对验证码错误不锁号，所以可以放心连续换图。
+    """
     sess = requests.Session()
     sess.headers.update({"User-Agent": UA})
     attempts = []
-    for i in range(1, tries + 1):
+    limit = tries if tries and tries > 0 else max_images
+    deadline = time.time() + budget
+    used = 0
+    while used < limit and time.time() < deadline:
+        used += 1
         key = new_key()
         try:
             png = fetch_captcha(sess, key)
         except Exception as e:
-            attempts.append("取图失败:%s" % e)
+            attempts.append("第%d张取图失败:%s" % (used, e))
             continue
         ans, detail = solve_captcha(png)
         if not ans:
-            attempts.append("识别失败")
+            attempts.append("第%d张没认出来" % used)
             continue
         data = {"name": enc(name), "registerNum": enc(ticket), "idCard": enc(idcard),
                 "validateCode": ans, "validateKey": key}
@@ -284,24 +302,25 @@ def query(name: str, ticket: str, idcard: str, tries: int = MAX_TRIES):
                           data=data, timeout=25)
             js = r.json()
         except Exception as e:
-            attempts.append("提交异常:%s" % e)
+            attempts.append("第%d张提交异常:%s" % (used, e))
             continue
         msg = str(js.get("msg") or "")
         if js.get("code") == 0:
             rows = []
-            for s in (js.get("data", {}).get("scores") or []):
+            for s_ in (js.get("data", {}).get("scores") or []):
                 subjects = {}
                 for key_, label in SUBJECTS:
-                    v = s.get(key_)
+                    v = s_.get(key_)
                     if v:
                         subjects[label] = v
-                rows.append({"taskName": s.get("taskName") or "", "subjects": subjects})
-            return {"ok": True, "rows": rows, "tries": i, "captcha": ans}
+                rows.append({"taskName": s_.get("taskName") or "", "subjects": subjects})
+            return {"ok": True, "rows": rows, "tries": used, "captcha": ans}
         if "验证码" in msg:
-            attempts.append("验证码错(答%s)" % ans)
+            attempts.append("第%d张答%s被判错" % (used, ans))
             continue
-        return {"ok": False, "msg": msg, "tries": i, "detail": attempts}
-    return {"ok": False, "msg": "验证码始终不对", "tries": tries, "detail": attempts}
+        return {"ok": False, "msg": msg, "tries": used, "detail": attempts[-6:]}
+    return {"ok": False, "msg": "验证码始终不对", "tries": used,
+            "detail": attempts[-6:]}
 
 
 # ---------------------------------------------------------------- 格式化
@@ -327,9 +346,11 @@ def format_rows(name: str, payload: dict) -> str:
 
 HELP = ("用法：\n"
         "/xuekao <短名>   查这个人的学考成绩（如 /xuekao dym）\n"
-        "/xuekao new      录入：准考证号,姓名,身份证号\n"
+        "/xuekao new <短名>  录入：先发短名，再发 准考证号,姓名,身份证号\n"
+        "/xuekao new      不带短名时存成当前账号名\n"
         "/xuekao list     看已录入的人\n"
-        "/xuekao refresh <短名>  强制重查（学考成绩不变，默认用缓存）")
+        "/xuekao refresh <短名>  强制重查（默认用缓存）\n"
+        "验证码会自动刷新重试，最多约 90 秒，查到就直接回你")
 
 
 def handle(account_id: str, args: str, account_alias: str = "") -> str:
@@ -350,10 +371,17 @@ def handle(account_id: str, args: str, account_alias: str = "") -> str:
         return "已录入：%s" % "、".join(sorted(data))
 
     if head == "new":
-        target = account_alias or account_id
+        if len(parts) > 1:
+            alias = clean_alias(parts[1])
+            if not alias:
+                return ("短名只能用 2–12 位小写字母/数字（如 dym），收到的「%s」不行"
+                        % parts[1])
+        else:
+            alias = ""
+        target = alias or account_alias or account_id
         _pending[account_id] = (time.time() + PENDING_TTL, target)
-        return ("请发送：准考证号,姓名,身份证号\n"
-                "用英文逗号隔开，例如 26xxxxxxxxxx,张三,1304xxxxxxxxxxxxxx")
+        return ("录入到短名「%s」\n请发送：准考证号,姓名,身份证号\n"
+                "用英文逗号隔开，例如 26xxxxxxxxxx,张三,1304xxxxxxxxxxxxxx" % target)
 
     if head == "refresh":
         alias = parts[1].lower() if len(parts) > 1 else (account_alias or "")
@@ -380,9 +408,10 @@ def _query_alias(alias: str, use_cache: bool = True) -> str:
     if not res.get("ok"):
         hint = res.get("msg") or "查询失败"
         if "验证码" in str(hint):
-            return ("学考 %s：验证码是强扭曲算术题，这台机器上的 OCR 认不准（试了 %s 张）。\n"
-                    "去 score.dukeym.sryze.cc 的「河北学考」页手动刷一次，这里就有缓存了"
-                    % (profile["name"], res.get("tries")))
+            return ("学考 %s：自动换了 %s 张验证码都没认对（这套手写体对这台机器的 OCR 太狠）。\n"
+                    "再发一次 /xuekao refresh %s 会重新自动刷；也可以去 "
+                    "score.dukeym.sryze.cc 的「河北学考」页手动刷一次，这里就有缓存了"
+                    % (profile["name"], res.get("tries"), alias))
         return "查询失败：%s" % hint
     cache_put(alias, {"rows": res["rows"]})
     return format_rows(profile["name"], res)

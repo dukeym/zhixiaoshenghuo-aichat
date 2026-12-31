@@ -57,7 +57,7 @@ HELP_TEXT = (
     "##qitian all：全部场次\n"
     "##qitian now：不刷新看缓存\n"
     "/xuekao dym：查某人的河北学考成绩（dym 换成短名）\n"
-    "/xuekao new：录入准考证号,姓名,身份证号\n"
+    "/xuekao new 短名：录入（先发短名，再发准考证号,姓名,身份证号）\n"
     "/xuekao list：看已录入的人"
 )
 
