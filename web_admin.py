@@ -9,6 +9,8 @@
 """
 
 import logging
+import base64
+import html
 import os
 import re
 import secrets
@@ -226,7 +228,9 @@ def create_app(service=None, database=None, username=None, password=None, termin
                 return jsonify({"ok": False, "error": "缺少 X-Web-Client 头"}), 403
         if not admin_password:
             return None
-        if request.path in PUBLIC_PATHS or request.path.startswith("/assets/terminal/"):
+        # WebDAV performs its own HTTP Basic authentication; it cannot use the
+        # browser session cookie, so let the request reach the WebDAV handler.
+        if request.path in PUBLIC_PATHS or request.path.startswith("/assets/terminal/") or request.path == "/webdav" or request.path.startswith("/webdav/"):
             return None
         record = users.get(session.get("user") or "")
         if record:
@@ -563,13 +567,16 @@ def create_app(service=None, database=None, username=None, password=None, termin
     def file_owner() -> str:
         return session.get("user") or "local"
 
-    def file_dir() -> Path:
+    def file_dir_for_user(username: str) -> Path:
         # 用户名只作逻辑标识，目录名用不可碰撞的哈希，避免路径穿越。
         import hashlib
-        name = hashlib.sha256(file_owner().encode("utf-8")).hexdigest()[:24]
+        name = hashlib.sha256(username.encode("utf-8")).hexdigest()[:24]
         path = UPLOAD_ROOT / name
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    def file_dir() -> Path:
+        return file_dir_for_user(file_owner())
 
     @app.get("/api/files")
     def files_list():
@@ -620,6 +627,144 @@ def create_app(service=None, database=None, username=None, password=None, termin
             return jsonify({"ok": False, "error": "文件不存在"}), 404
         path.unlink()
         return jsonify({"ok": True})
+
+    # A small WebDAV endpoint for file-manager clients (e.g. MT 管理器).
+    # It intentionally exposes the same per-user flat directory as the web UI;
+    # no server filesystem path is ever accepted from the client.
+    def webdav_user():
+        header = request.headers.get("Authorization", "")
+        if not header.lower().startswith("basic "):
+            return None
+        try:
+            raw = base64.b64decode(header.split(None, 1)[1]).decode("utf-8")
+            username, password = raw.split(":", 1)
+        except (ValueError, UnicodeError, TypeError):
+            return None
+        record = users.check(username, password)
+        return record
+
+    def webdav_auth_required():
+        record = webdav_user()
+        if record:
+            return record
+        return Response(
+            "需要 WebDAV 账号密码",
+            401,
+            headers={"WWW-Authenticate": 'Basic realm="aichat-webdav"'},
+            mimetype="text/plain",
+        )
+
+    def webdav_path_parts(resource: str) -> list[str] | None:
+        resource = (resource or "").strip("/")
+        if not resource:
+            return []
+        parts = resource.split("/")
+        if len(parts) != 1 or parts[0] in {".", ".."} or "\\" in parts[0]:
+            return None
+        return parts
+
+    def webdav_find_file(directory: Path, display_name: str) -> Path | None:
+        for path in directory.iterdir():
+            if path.is_file() and "__" in path.name and path.name.split("__", 1)[1] == display_name:
+                return path
+        return None
+
+    def webdav_href(resource: str, collection: bool = False) -> str:
+        from urllib.parse import quote
+        value = "/webdav/" + quote(resource, safe="/")
+        return value if collection else value.rstrip("/")
+
+    @app.route("/webdav", defaults={"resource": ""}, methods=["OPTIONS", "PROPFIND", "GET", "PUT", "DELETE", "MKCOL"])
+    @app.route("/webdav/", defaults={"resource": ""}, methods=["OPTIONS", "PROPFIND", "GET", "PUT", "DELETE", "MKCOL"])
+    @app.route("/webdav/<path:resource>", methods=["OPTIONS", "PROPFIND", "GET", "PUT", "DELETE", "MKCOL"])
+    def webdav(resource):
+        auth = webdav_auth_required()
+        if not isinstance(auth, dict):
+            return auth
+        parts = webdav_path_parts(resource)
+        if parts is None:
+            return Response("非法路径", 400)
+        directory = file_dir_for_user(auth["username"])
+
+        if request.method == "OPTIONS":
+            return Response("", 204, headers={
+                "Allow": "OPTIONS, PROPFIND, GET, PUT, DELETE, MKCOL",
+                "DAV": "1",
+            })
+
+        if not parts:
+            target = None
+        else:
+            target = webdav_find_file(directory, parts[0])
+
+        if request.method == "PROPFIND":
+            if resource and target is None:
+                return Response("不存在", 404)
+            depth = request.headers.get("Depth", "1")
+            items = [("", None)] if not resource else [(parts[0], target)]
+            if not resource and depth != "0":
+                items += [(p.name.split("__", 1)[1], p) for p in directory.iterdir()
+                          if p.is_file() and "__" in p.name]
+            body = [
+                '<?xml version="1.0" encoding="utf-8"?>',
+                '<D:multistatus xmlns:D="DAV:">',
+            ]
+            for name, path in items:
+                collection = path is None
+                href = webdav_href(name, collection=collection)
+                if path is not None:
+                    href = webdav_href(name)
+                    length = path.stat().st_size
+                    modified = datetime.fromtimestamp(path.stat().st_mtime).strftime("%a, %d %b %Y %H:%M:%S GMT")
+                    body.append(
+                        f'<D:response><D:href>{html.escape(href)}</D:href>'
+                        f'<D:propstat><D:prop><D:resourcetype/>'
+                        f'<D:getcontentlength>{length}</D:getcontentlength>'
+                        f'<D:getlastmodified>{modified}</D:getlastmodified>'
+                        f'</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
+                    )
+                else:
+                    body.append(
+                        f'<D:response><D:href>{html.escape(href)}</D:href>'
+                        f'<D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype>'
+                        f'</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
+                    )
+            body.append("</D:multistatus>")
+            return Response("".join(body), 207, mimetype="application/xml")
+
+        if request.method == "GET":
+            if target is None:
+                return Response("不存在", 404)
+            return send_file(target, as_attachment=True, download_name=parts[0])
+
+        if request.method == "PUT":
+            filename = safe_display_name(parts[0]) if parts else ""
+            if not filename or request.content_length and request.content_length > MAX_UPLOAD_BYTES:
+                return Response("文件名或大小不合法", 413)
+            stored = target or (directory / f"{uuid.uuid4().hex}__{filename}")
+            with stored.open("wb") as output:
+                total = 0
+                while True:
+                    chunk = request.stream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_UPLOAD_BYTES:
+                        stored.unlink(missing_ok=True)
+                        return Response("单个文件不能超过 2 GB", 413)
+                    output.write(chunk)
+            return Response("", 204 if target else 201)
+
+        if request.method == "DELETE":
+            if target is None:
+                return Response("不存在", 404)
+            target.unlink()
+            return Response("", 204)
+
+        if request.method == "MKCOL":
+            return Response("此 WebDAV 云盘暂不支持文件夹", 405)
+
+        return Response("不支持的方法", 405)
 
 
     @app.get("/assets/terminal/<path:filename>")
