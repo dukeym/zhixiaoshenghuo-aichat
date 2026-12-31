@@ -12,12 +12,14 @@ import logging
 import os
 import re
 import secrets
+import uuid
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock, Thread
 
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory, session, stream_with_context
+from werkzeug.utils import secure_filename
 
 import board_relay
 import chat_accounts
@@ -30,6 +32,8 @@ from database import Database
 
 LOG_PATH = Path("bot.log")
 PAGE_PATH = Path(__file__).with_name("web_admin.html")
+UPLOAD_ROOT = Path(__file__).with_name("uploads")
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 
 # 站点图标：主色圆角方块 + 白色对话气泡（内联 SVG，见 docs/03-前端样式规范.md）
 FAVICON_SVG = (
@@ -184,6 +188,7 @@ def create_app(service=None, database=None, username=None, password=None, termin
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+        MAX_CONTENT_LENGTH=MAX_UPLOAD_BYTES,
     )
 
     failures: dict[str, list[float]] = {}
@@ -540,6 +545,81 @@ def create_app(service=None, database=None, username=None, password=None, termin
     def favicon():
         return Response(FAVICON_SVG, mimetype="image/svg+xml",
                         headers={"Cache-Control": "public, max-age=604800"})
+
+    def safe_display_name(name: str) -> str:
+        """保留中文等 Unicode 文件名，只去掉路径分隔与控制/非法字符。"""
+        import unicodedata
+        name = unicodedata.normalize("NFC", (name or "").strip())
+        name = name.replace("\\", "/").split("/")[-1]
+        name = "".join(ch for ch in name if ch.isprintable() and ch not in '<>:"|?*')
+        name = name.strip().strip(".")
+        if not name:
+            return "unnamed"
+        if len(name) > 160:
+            head, dot, ext = name.rpartition(".")
+            name = (head[:150] + "." + ext) if (dot and len(ext) <= 10) else name[:160]
+        return name
+
+    def file_owner() -> str:
+        return session.get("user") or "local"
+
+    def file_dir() -> Path:
+        # 用户名只作逻辑标识，目录名用不可碰撞的哈希，避免路径穿越。
+        import hashlib
+        name = hashlib.sha256(file_owner().encode("utf-8")).hexdigest()[:24]
+        path = UPLOAD_ROOT / name
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @app.get("/api/files")
+    def files_list():
+        items = []
+        for path in file_dir().iterdir():
+            if not path.is_file():
+                continue
+            stat = path.stat()
+            items.append({"id": path.name, "name": path.name.split("__", 1)[-1],
+                          "size": stat.st_size, "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")})
+        items.sort(key=lambda item: item["mtime"], reverse=True)
+        return jsonify({"ok": True, "files": items})
+
+    @app.post("/api/files/upload")
+    def files_upload():
+        upload = request.files.get("file")
+        if upload is None or not upload.filename:
+            return jsonify({"ok": False, "error": "请选择要上传的文件"}), 400
+        filename = safe_display_name(upload.filename)
+        if not filename:
+            return jsonify({"ok": False, "error": "文件名不合法"}), 400
+        if request.content_length and request.content_length > MAX_UPLOAD_BYTES:
+            return jsonify({"ok": False, "error": "单个文件不能超过 2 GB"}), 413
+        stored = f"{uuid.uuid4().hex}__{filename}"
+        target = file_dir() / stored
+        upload.save(target)
+        if target.stat().st_size > MAX_UPLOAD_BYTES:
+            target.unlink(missing_ok=True)
+            return jsonify({"ok": False, "error": "单个文件不能超过 2 GB"}), 413
+        return jsonify({"ok": True, "message": "上传成功"})
+
+    @app.get("/api/files/<path:file_id>/download")
+    def files_download(file_id):
+        if "/" in file_id or "\\" in file_id or "__" not in file_id:
+            return jsonify({"ok": False, "error": "文件不存在"}), 404
+        path = file_dir() / file_id
+        if not path.is_file():
+            return jsonify({"ok": False, "error": "文件不存在"}), 404
+        return send_file(path, as_attachment=True, download_name=path.name.split("__", 1)[1])
+
+    @app.post("/api/files/delete")
+    def files_delete():
+        file_id = str((request.get_json(silent=True) or {}).get("id", ""))
+        if "/" in file_id or "\\" in file_id or "__" not in file_id:
+            return jsonify({"ok": False, "error": "文件不存在"}), 404
+        path = file_dir() / file_id
+        if not path.is_file():
+            return jsonify({"ok": False, "error": "文件不存在"}), 404
+        path.unlink()
+        return jsonify({"ok": True})
 
 
     @app.get("/assets/terminal/<path:filename>")
