@@ -410,7 +410,7 @@ def _query_alias(alias: str, use_cache: bool = True) -> str:
         if "验证码" in str(hint):
             return ("学考 %s：自动换了 %s 张验证码都没认对（这套手写体对这台机器的 OCR 太狠）。\n"
                     "再发一次 /xuekao refresh %s 会重新自动刷；也可以去 "
-                    "score.dukeym.sryze.cc 的「河北学考」页手动刷一次，这里就有缓存了"
+                    "score.dukeym.xyz 的「河北学考」页手动刷一次，这里就有缓存了"
                     % (profile["name"], res.get("tries"), alias))
         return "查询失败：%s" % hint
     cache_put(alias, {"rows": res["rows"]})

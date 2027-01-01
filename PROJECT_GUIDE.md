@@ -43,7 +43,7 @@ cloudflared tunnel info zhixiaoshenghuo-aichat
 
 两个服务都必须运行。前者监听本机 `127.0.0.1:8080`，后者把公网 HTTPS 请求转发到该端口。两个服务的 SysV 启动脚本都使用常驻守护方式，进程退出后会自动重启。
 
-成绩中心（`score.dukeym.sryze.cc` → `127.0.0.1:8770`，代码在 `/root/qitian-board`）：
+成绩中心（`score.dukeym.xyz` → `127.0.0.1:8770`，代码在 `/root/qitian-board`）：
 
 ```bash
 service qitian-board start
@@ -52,7 +52,7 @@ service qitian-board restart
 service qitian-board status
 ```
 
-`/etc/init.d/qitian-board` 和另外几个服务一样用 pgrep 判活；2026-12-19 补了开机自启（已在 `99-chroot-services.sh` 里调用）。之前重启后它没起来，就是 `score.dukeym.sryze.cc` 报 530 的原因。页面登录账号和 zxsh 控制台同一套（读 `chat_bot.db` 的 `web_users`）。
+`/etc/init.d/qitian-board` 和另外几个服务一样用 pgrep 判活；2026-12-19 补了开机自启（已在 `99-chroot-services.sh` 里调用）。之前重启后它没起来，就是 `score.dukeym.xyz` 报 530 的原因。页面登录账号和 zxsh 控制台同一套（读 `chat_bot.db` 的 `web_users`）。
 
 班牌命令 `/qitian`（`/qitian help` 看二级用法）只对 `config.QITIAN_ALLOWED_ACCOUNTS` 里的账号开放，默认 `default`（杜酉莫家长）、`dym` / `duyoumo_gege`（杜酉莫哥哥）；`jbx` 发 `/qitian` 会回「无权查看」。要加人改这个配置或用环境变量 `QITIAN_ALLOWED_ACCOUNTS=default,dym,duyoumo_gege`。
 
@@ -65,7 +65,7 @@ su -c 'sh ~/qt-token-sync.sh'
 
 脚本把 App 数据库拷进 `qitian-board/data/ionic.db`，比对 `.env` 的 `QT_TOKEN`（不同就写回），再调 `GET /api/refresh`。`~/startall.sh` 在起完服务后会跑一次，开机即同步。相关改动：`scores.load_env` 改成覆盖 `os.environ`（改 `.env` 立即生效）、`server.refresh()` 每次 `S.load_cfg()` 重读、`scores.post` 遇非 200 抛错并保留旧缓存。
 
-### 3.1 DDNS：home.dukeym.sryze.cc（2026-12 新增）
+### 3.1 DDNS：home.dukeym.xyz（2026-12 新增）
 
 给校外直连用的 A 记录（DNS only，`proxied=false`），指向家宽公网 IP。`ddns.py` 负责维护，手机侧由 `/etc/init.d/ddns` 起一个 `ddns_loop.sh` 常驻循环，每 300 秒跑一次。
 
@@ -81,11 +81,11 @@ tail -f /var/log/ddns.log   # 看每次核对结果
 面板上 `/ipconfig` 走的是同一套探测（`ddns.current_public_ip()`，带 30 秒缓存），直接回公网 IP + 直连地址；实现在 `ai_service.AIService._ipconfig_reply()`。
 
 **2026-12-20 扩成多条记录**：`DDNS_RECORD` 支持逗号分隔，例如
-`DDNS_RECORD=home.dukeym.sryze.cc,web.dukeym.sryze.cc`，`ddns.py` 会逐条核对、各自记状态；
+`DDNS_RECORD=home.dukeym.xyz,web.dukeym.xyz`，`ddns.py` 会逐条核对、各自记状态；
 `ddns_record_name()` 仍返回第一条，面板 `/ipconfig` 不受影响（`test_ddns` 里有两条回归用例）。
 
 `web.` 这条给网页代理用（见第 13 节）：**A 记录 + 灰云**，配合 8443 直连和 acme 证书；
-代理的隧道入口另开一条 `tunnel.dukeym.sryze.cc`（CNAME 到隧道 + 橙云），两条互不影响。
+代理的隧道入口另开一条 `tunnel.dukeym.xyz`（CNAME 到隧道 + 橙云），两条互不影响。
 
 **踩坑提醒**：手机上如果开着 Clash 一类的 TUN 代理（`/proc/net/route` 里出现 `tun0`），
 `ddns.py` 探到的“公网 IP”是代理出口地址（如 GCP 的 `35.76.162.60`），会把 A 记录写成错的，
@@ -201,7 +201,7 @@ SEARCH_FALLBACK_PROVIDER=kimi_pro   # 主源没结果时自动兜底
 当前公网地址：
 
 ```text
-https://webhook.dukeym.sryze.cc/wechat-webhook/<WECHAT_WEBHOOK_SECRET>
+https://webhook.dukeym.xyz/wechat-webhook/<WECHAT_WEBHOOK_SECRET>
 ```
 
 短信转发器设置：
@@ -236,11 +236,11 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 
 ### 6.1 ntfy 服务端：自建
 
-官方 `ntfy.sh` 在国内时通时不通，所以服务端自建了 ntfy 实例，公网地址 `https://ntfy.dukeym.sryze.cc`，由 Cloudflare Tunnel 转发到本机 `127.0.0.1:2586`，`/etc/init.d/ntfy` 常驻。
+官方 `ntfy.sh` 在国内时通时不通，所以服务端自建了 ntfy 实例，公网地址 `https://ntfy.dukeym.xyz`，由 Cloudflare Tunnel 转发到本机 `127.0.0.1:2586`，`/etc/init.d/ntfy` 常驻。
 
 - 所有地址都从 `config.NTFY_BASE_URL` 拼出（`message_bridge.py` 第 140/198/229/273 行），换服务端只改 `.env` 一行，不动代码；
-- 现网 `.env` 已设为 `NTFY_BASE_URL=https://ntfy.dukeym.sryze.cc`；
-- 手机端需要在 App 里把 Server URL 改成同一地址（或用浏览器直接开 `https://ntfy.dukeym.sryze.cc/主题名`），主题名不变；
+- 现网 `.env` 已设为 `NTFY_BASE_URL=https://ntfy.dukeym.xyz`；
+- 手机端需要在 App 里把 Server URL 改成同一地址（或用浏览器直接开 `https://ntfy.dukeym.xyz/主题名`），主题名不变；
 - iOS 后台推送依赖 `upstream-base-url: https://ntfy.sh`（服务端配置里已指向上游中继），Android 走自己的 WSS 不需要。
 
 部署、验证与排查步骤见 [NTFY.md](NTFY.md)。
@@ -400,7 +400,7 @@ WEB_ADMIN_SECRET=可选，固定 session 密钥
 
 鉴权：账号密码登录，登录态是 Flask 签名 Cookie（`HttpOnly`、`SameSite=Lax`、7 天），`/api/login` 连续 5 次失败锁定该 IP 5 分钟；页面里的写操作还要带 `X-Web-Client: 1` 头，用来挡跨站表单提交。没设 `WEB_ADMIN_PASSWORD` 时只允许监听回环地址，监听其他地址会拒绝启动。
 
-正式服务器的公网入口是 `https://zxsh.dukeym.sryze.cc`，由同一个 Cloudflare Tunnel 转发到 `127.0.0.1:8081`（ingress 里第二条 hostname），账号密码在服务器 `.env` 的 `WEB_ADMIN_USER` / `WEB_ADMIN_PASSWORD`。
+正式服务器的公网入口是 `https://zxsh.dukeym.xyz`，由同一个 Cloudflare Tunnel 转发到 `127.0.0.1:8081`（ingress 里第二条 hostname），账号密码在服务器 `.env` 的 `WEB_ADMIN_USER` / `WEB_ADMIN_PASSWORD`。
 
 失败表现和排查：
 
@@ -520,8 +520,8 @@ tail -f /var/log/web-proxy.log
 
 | 域名 | DNS | 走法 | 适用 |
 |---|---|---|---|
-| `web.dukeym.sryze.cc` | A + 灰云 | 家宽 8443 直连，acme.sh（DNS-01，Let's Encrypt）签的证书 | 看视频，延迟低 |
-| `tunnel.dukeym.sryze.cc` | CNAME → 隧道 + 橙云 | cloudflared 隧道转 `127.0.0.1:8082` | 免端口映射、免证书，海外/异地随手用 |
+| `web.dukeym.xyz` | A + 灰云 | 家宽 8443 直连，acme.sh（DNS-01，Let's Encrypt）签的证书 | 看视频，延迟低 |
+| `tunnel.dukeym.xyz` | CNAME → 隧道 + 橙云 | cloudflared 隧道转 `127.0.0.1:8082` | 免端口映射、免证书，海外/异地随手用 |
 
 证书续期由 acme.sh 自己装到 `/root/apps/web-proxy/certs/`，续期后回调 `/etc/init.d/web-proxy restart`。
 
@@ -585,11 +585,11 @@ bare 的私有 IP 防护会报 `RangeError: Forbidden IP`。`server.mjs` 里给 
 
 ### 网页代理的两个入口与控制台入口（2026-12-20）
 
-- 入口：`https://web.dukeym.sryze.cc:8443`（家宽直连，最快）、`https://tunnel.dukeym.sryze.cc`（Cloudflare 隧道，443，任何网络都能开）。
+- 入口：`https://web.dukeym.xyz:8443`（家宽直连，最快）、`https://tunnel.dukeym.xyz`（Cloudflare 隧道，443，任何网络都能开）。
 - 两个页面的右上角都有「直连 / 隧道」小胶囊，当前所在的那条高亮，另一条可直接点过去；
   登录页和入口页都有。`.env` 里 `DIRECT_URL` / `TUNNEL_URL` / `COOKIE_DOMAIN` 可改。
-- **登录状态跨入口共用**：代理写入的 Cookie 带 `Domain=.dukeym.sryze.cc`，所以在隧道登录完，
-  切到 8443 直连不用再登一次（实测 200）。副作用是控制台 `zxsh.dukeym.sryze.cc` 也能读到这枚
+- **登录状态跨入口共用**：代理写入的 Cookie 带 `Domain=.dukeym.xyz`，所以在隧道登录完，
+  切到 8443 直连不用再登一次（实测 200）。副作用是控制台 `zxsh.dukeym.xyz` 也能读到这枚
   Cookie，等于一次登录三站通用。
 - 控制台侧边栏新增两个外链入口：「网页代理」「网页代理·隧道」，新标签页打开，省得记网址。
 - 注意：`sw.js` 的 Service Worker 是按 origin 注册的，切换入口后代理页需要重新激活一次

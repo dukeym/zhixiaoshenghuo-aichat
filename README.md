@@ -93,13 +93,13 @@ python terminal_chat.py
 /web
 ```
 
-`/ipconfig` 直接探测当前出口公网 IP（绕过代理，缓存 30 秒），并顺带给出 `home.dukeym.sryze.cc` 的校外直连地址，方便在面板上确认 IP 有没有变。
+`/ipconfig` 直接探测当前出口公网 IP（绕过代理，缓存 30 秒），并顺带给出 `home.dukeym.xyz` 的校外直连地址，方便在面板上确认 IP 有没有变。
 
 模块帮助：`/task help`、`/weather help`、`/nba help`、`/m help`、`/mset help`、`/search help`、`/price help`、`/lyrics help`、`/qitian help`、`/xuekao help`、`/model help`、`/stats help`、`/web help`。`/help` 只列一级命令，二级用法用 `/xxx help` 看（也支持 `/help qitian`）。
 
 歌词不走大模型（模型会以版权为由拒答），`/lyrics 歌名 歌手` 或直接说「晴天歌词」都行，实际是去 QQ 音乐 / 网易云 / LRCLIB 直查。细节见 `PROJECT_GUIDE.md` 4.2。
 
-`/qitian` 查七天学堂成绩（`/qitian help` 看二级用法），数据来自手机上的成绩中心服务 `qitian-board`（8770，公网 `score.dukeym.sryze.cc`），受 `config.QITIAN_ALLOWED_ACCOUNTS` 白名单限制：默认只有 `default`（杜酉莫家长）和 `dym` / `duyoumo_gege`（杜酉莫哥哥）能看，`jbx` 会收到「无权查看」。七天学堂 token 会因异地登录失效，失效后用手机侧脚本 `~/qt-token-sync.sh` 从 App 存储里同步最新 token。
+`/qitian` 查七天学堂成绩（`/qitian help` 看二级用法），数据来自手机上的成绩中心服务 `qitian-board`（8770，公网 `score.dukeym.xyz`），受 `config.QITIAN_ALLOWED_ACCOUNTS` 白名单限制：默认只有 `default`（杜酉莫家长）和 `dym` / `duyoumo_gege`（杜酉莫哥哥）能看，`jbx` 会收到「无权查看」。七天学堂 token 会因异地登录失效，失效后用手机侧脚本 `~/qt-token-sync.sh` 从 App 存储里同步最新 token。
 
 `/switch chat` 和 `/switch search` 可以查看当前选择；`/model` 同时显示聊天模型和搜索模型。Kimi 聊天使用 `MOONSHOT_API_KEY`，Kimi 搜索使用同一个 Key；Basic 和 Pro 分别对应 Kimi 的两个搜索接口。Kimi 聊天模型由 `KIMI_MODEL` 决定，默认 `kimi-k3`（`kimi-k3.1-pro` 是推理模型，慢且容易限流；`moonshot-v1-8k` 已下架）。
 
@@ -145,9 +145,9 @@ python terminal_chat.py
 
 ### 自建 ntfy 服务（国内访问）
 
-`ntfy.sh` 在国内时通时不通，所以服务端已经自建了一个 ntfy 实例，公网地址 `https://ntfy.dukeym.sryze.cc`，通过 Cloudflare Tunnel 暴露，只改 `.env` 里的 `NTFY_BASE_URL` 即可切换，代码无需改动。
+`ntfy.sh` 在国内时通时不通，所以服务端已经自建了一个 ntfy 实例，公网地址 `https://ntfy.dukeym.xyz`，通过 Cloudflare Tunnel 暴露，只改 `.env` 里的 `NTFY_BASE_URL` 即可切换，代码无需改动。
 
-手机端需要在 ntfy App 里把 **Server URL** 改成 `https://ntfy.dukeym.sryze.cc`（或直接在浏览器 / 微信里打开 `https://ntfy.dukeym.sryze.cc/主题名` 收发），主题名不变。部署细节见 [NTFY.md](NTFY.md)。
+手机端需要在 ntfy App 里把 **Server URL** 改成 `https://ntfy.dukeym.xyz`（或直接在浏览器 / 微信里打开 `https://ntfy.dukeym.xyz/主题名` 收发），主题名不变。部署细节见 [NTFY.md](NTFY.md)。
 
 ## 微信 Webhook
 
@@ -218,14 +218,14 @@ WEB_GUEST_PASSWORD=123456
 
 ## 域名与 DDNS
 
-`home.dukeym.sryze.cc` 是家里公网 IP 的直连入口（Cloudflare 上是一条 **DNS only 的 A 记录**，不走橙云），用来从校外按端口访问：
+`home.dukeym.xyz` 是家里公网 IP 的直连入口（Cloudflare 上是一条 **DNS only 的 A 记录**，不走橙云），用来从校外按端口访问：
 
-- `http://home.dukeym.sryze.cc:8081/` 网页控制台
-- `http://home.dukeym.sryze.cc:8770/health` 成绩服务
+- `http://home.dukeym.xyz:8081/` 网页控制台
+- `http://home.dukeym.xyz:8770/health` 成绩服务
 
 家宽是动态 IP，`ddns.py` 每 5 分钟核对一次出口 IP，变了才改 Cloudflare（IP 未变不碰接口）。手机上由 `/etc/init.d/ddns` 拉起 `ddns_loop.sh` 常驻，`startall.sh` 里已包含它。
 
-**注意**：这条走 HTTP 明文，登录密码在公网上是裸传的，日常用请走 `https://zxsh.dukeym.sryze.cc` 那条隧道；DDNS 这条只当机房里隧道被墙/太慢时的备用入口。
+**注意**：这条走 HTTP 明文，登录密码在公网上是裸传的，日常用请走 `https://zxsh.dukeym.xyz` 那条隧道；DDNS 这条只当机房里隧道被墙/太慢时的备用入口。
 
 ## 长期偏好（preferences.md）
 

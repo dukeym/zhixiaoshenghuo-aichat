@@ -8,7 +8,7 @@
 
 ```text
 手机 ntfy App / 浏览器
-        │  https://ntfy.dukeym.sryze.cc
+        │  https://ntfy.dukeym.xyz
         ▼
 Cloudflare（DNS + Tunnel）
         │  http2，本机 127.0.0.1:2586
@@ -32,7 +32,7 @@ bot.py（message_bridge 用 WSS 订阅 + HTTP 发布，失败回退 /json 长连
 `/etc/ntfy/server.yml`：
 
 ```yaml
-base-url: "https://ntfy.dukeym.sryze.cc"
+base-url: "https://ntfy.dukeym.xyz"
 listen-http: "127.0.0.1:2586"     # 只听回环，公网入口只有 Cloudflare
 behind-proxy: true
 cache-file: "/var/cache/ntfy/cache.db"
@@ -47,7 +47,7 @@ service ntfy status          # 运行状态
 service ntfy restart         # 重启
 tail -f /var/log/ntfy.log    # 日志
 curl -s http://127.0.0.1:2586/v1/health
-curl -s https://ntfy.dukeym.sryze.cc/v1/health
+curl -s https://ntfy.dukeym.xyz/v1/health
 ```
 
 ## Cloudflare 侧
@@ -55,17 +55,17 @@ curl -s https://ntfy.dukeym.sryze.cc/v1/health
 `/etc/cloudflared/config.yml` 的 ingress 里已加一条（在 `http_status:404` 之前）：
 
 ```yaml
-  - hostname: ntfy.dukeym.sryze.cc
+  - hostname: ntfy.dukeym.xyz
     service: http://127.0.0.1:2586
 ```
 
-DNS 用 `cloudflared tunnel route dns zhixiaoshenghuo-aichat ntfy.dukeym.sryze.cc` 生成的 CNAME 指向隧道，无需公网 IP 端口映射。
+DNS 用 `cloudflared tunnel route dns zhixiaoshenghuo-aichat ntfy.dukeym.xyz` 生成的 CNAME 指向隧道，无需公网 IP 端口映射。
 
 ## 手机端怎么用
 
-1. App（ntfy，Android/iOS 都有）→ 设置里把 **Server URL（Default server）** 改成 `https://ntfy.dukeym.sryze.cc`；
+1. App（ntfy，Android/iOS 都有）→ 设置里把 **Server URL（Default server）** 改成 `https://ntfy.dukeym.xyz`；
 2. 订阅的主题名和以前完全一样（`/mset` 时返回的那个），不用重新绑定；
-3. 不想装 App：浏览器或微信里直接打开 `https://ntfy.dukeym.sryze.cc/主题名`，一样能收发（页面上有发送框）。
+3. 不想装 App：浏览器或微信里直接打开 `https://ntfy.dukeym.xyz/主题名`，一样能收发（页面上有发送框）。
 
 注意：iOS 的自建服务器后台推送依赖 `upstream-base-url` 指到官方中继（已配），但这条中继仍走 `ntfy.sh`；如果 iOS 端推送不稳，改用网页版或 Android 端最省事。
 
@@ -90,7 +90,7 @@ service zhixiaoshenghuo-aichat restart
 
 ## 排查
 
-- 手机打不开：先 `curl https://ntfy.dukeym.sryze.cc/v1/health`，看 Cloudflare 通不通；再 `service ntfy status`。
+- 手机打不开：先 `curl https://ntfy.dukeym.xyz/v1/health`，看 Cloudflare 通不通；再 `service ntfy status`。
 - 能发不能收：看 `grep ntfy /var/log/zhixiaoshenghuo-aichat.log`，正常应有 `ntfy WebSocket 已连接：主题`；出现 `断开…稍后重连` 会自动回退到 `/json` 长连接。
 - 消息重复：`message_bridge` 按消息 id 去重，重复出现说明缓存被清过，属正常兜底。
 - 公网 530 / 502（ntfy 进程健康、域名却打不开）：先数隧道实例。`/proc` 受限时用
