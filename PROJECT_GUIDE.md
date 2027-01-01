@@ -4,7 +4,7 @@
 
 这是一个运行在钉钉智校生活电子班牌上的 Python 聊天助手。正式入口是 `bot.py`，它持续轮询班牌消息；收到用户消息后，由 `AIService` 分发命令、组织上下文、调用聊天模型，并通过班牌接口发送回复。
 
-项目还包含一条独立的微信通知链路：手机短信转发器通过 HTTPS POST 调用 Webhook，Webhook 只筛选包含“班主任”的通知，清理短信转发器附带的元数据后，直接发送到班牌，不经过 AI。
+项目还包含一条独立的通知转发链路：手机短信转发器通过 HTTPS POST 调用 Webhook，Webhook 不再按内容关键词过滤，自动识别发送者用户名并清理短信转发器附带的元数据后，直接发送到班牌，不经过 AI。
 
 ## 2. 运行架构
 
@@ -213,9 +213,9 @@ https://webhook.dukeym.xyz/wechat-webhook/<WECHAT_WEBHOOK_SECRET>
 
 1. 校验 secret 路径。
 2. 解析 JSON 的 `text`、`msg` 或 `message` 字段。
-3. 内容不含 `WECHAT_WEBHOOK_KEYWORD` 时返回 `ignored`，不发送。
-4. 内容匹配时提取“班主任”正文，尽量去掉应用名、条数、发送者、UID 和通知时间等元数据。
-5. 加上 `[微信] 时间` 标记。
+3. 默认不按内容过滤，转发器发来的通知全部转发（只有 `WECHAT_WEBHOOK_KEYWORD` 非空时才启用关键词过滤）。
+4. 清理短信转发器附带的元数据，识别发送者用户名和正文。
+5. 加上 `[微信] 用户名 时间`（识别不到用户名时为 `[微信] 时间`）标记。
 6. 超过班牌单条约 150 字时自动拆分后依次发送。
 
 Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`，不调用聊天模型，也不写入普通 AI 对话上下文。
@@ -417,7 +417,7 @@ WEB_ADMIN_SECRET=可选，固定 session 密钥
 - 聊天模型：`DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`MIMO_API_KEY`、`MIMO_MODEL`、`MOONSHOT_API_KEY`、`KIMI_MODEL`、`MAAS_API_KEY`、`MAAS_BASE_URL`、`MAAS_MODEL`。
 - 搜索：`SEARCH_ENABLED`、`SEARCH_PROVIDER`、`SEARCH_MAX_RESULTS`、`SEARCH_TIMEOUT`。
 - 运行：`POLL_INTERVAL`、`FAST_POLL_INTERVAL`、`AI_SEND_ENABLED`。班牌当前只有历史记录 HTTP 接口，没有可复用的班牌 WebSocket/SSE；默认轮询间隔 10 秒，`FAST_POLL_WINDOWS` 覆盖的高峰时段用 `FAST_POLL_INTERVAL`（3 秒）。
-- Webhook：`WECHAT_WEBHOOK_HOST`、`WECHAT_WEBHOOK_PORT`、`WECHAT_WEBHOOK_SECRET`、`WECHAT_WEBHOOK_KEYWORD`。
+- Webhook：`WECHAT_WEBHOOK_HOST`、`WECHAT_WEBHOOK_PORT`、`WECHAT_WEBHOOK_SECRET`、`WECHAT_WEBHOOK_KEYWORD`（留空=转发器发来的通知全部转发）。
 
 SQLite 数据库、日志、虚拟环境和临时附件不属于源代码，不要提交。正式机器人和终端模式使用不同数据库。
 
@@ -444,13 +444,19 @@ PYTHONPATH=. ./bin/python scripts/e2e_relay_check.py
 
 会打印 27 项 PASS/FAIL：账号与配对现状、`#` 双向转发、抬头格式 `【dym】月-日 时:分`、不带 `#` 不转发、显式短名、长文本分段（每段 ≤150 字）、同 `msg_uid` 去重、2 分钟回环保护、`##status`/`##pair`/`##off`、配对关闭时不转发、`default` 无配对不乱发、三个账号发送凭证齐全。自检会临时关掉 dym↔jbx 配对再恢复，测试记录按运行编号自动删除。改完互聊相关代码，先在本地跑单元测试，再上服务器跑这个脚本。
 
-本地 Webhook 安全测试（不含关键词，不会发送班牌消息）：
+Webhook 解析测试（在服务器上跑，用假发送器，不会真发班牌）：
 
 ```bash
-curl -X POST "http://127.0.0.1:8080/wechat-webhook/$WECHAT_WEBHOOK_SECRET" \
-  -H 'Content-Type: application/json' \
-  -d '{"text":"测试通知"}'
+cd /root/apps/zhixiaoshenghuo-aichat
+PYTHONPATH=. ./bin/python - <<'PY'
+import logging
+from wechat_webhook import WeChatWebhook
+w = WeChatWebhook(lambda text: print(text), logging.getLogger(), "127.0.0.1", 0, "s", "")
+print(w._parse_message("微信(2条) 数学老师: 请交作业 数学老师 UID: 67890 2027-01-01 09:00:00"))
+PY
 ```
+
+注意：关键词默认留空，直接 `curl` 生产 Webhook 会真的把消息发到班牌。
 
 常见错误：
 

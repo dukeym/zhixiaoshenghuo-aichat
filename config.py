@@ -204,5 +204,6 @@ THESPORTSDB_KEY = os.getenv("THESPORTSDB_KEY", "123")
 WECHAT_WEBHOOK_HOST = os.getenv("WECHAT_WEBHOOK_HOST", "0.0.0.0")
 WECHAT_WEBHOOK_PORT = int(os.getenv("WECHAT_WEBHOOK_PORT", "8080"))
 WECHAT_WEBHOOK_SECRET = os.getenv("WECHAT_WEBHOOK_SECRET", "")
-WECHAT_WEBHOOK_KEYWORD = os.getenv("WECHAT_WEBHOOK_KEYWORD", "班主任")
+# 留空=转发器发来的通知全部转发；填写关键字才按内容过滤
+WECHAT_WEBHOOK_KEYWORD = os.getenv("WECHAT_WEBHOOK_KEYWORD", "").strip()
 NTFY_BASE_URL = os.getenv("NTFY_BASE_URL", "https://ntfy.sh").rstrip("/")

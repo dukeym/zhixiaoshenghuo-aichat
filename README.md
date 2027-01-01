@@ -52,7 +52,7 @@ python terminal_chat.py
 
 `message_bridge.py`、`message_sender.py`：ntfy 联系人通道和 150 字拆分。
 
-`wechat_webhook.py`：接收手机转发器的微信通知，筛选班主任消息后直接发班牌。
+`wechat_webhook.py`：接收手机转发器的微信通知，识别发送者用户名并清理元数据后直接发班牌（不再按内容关键词过滤）。
 
 `web_admin.py`、`web_admin.html`：Web 控制台，查看状态、切换开关和模型。
 
@@ -163,7 +163,8 @@ python terminal_chat.py
 WECHAT_WEBHOOK_HOST=0.0.0.0
 WECHAT_WEBHOOK_PORT=8080
 WECHAT_WEBHOOK_SECRET=自己设置的随机字符串
-WECHAT_WEBHOOK_KEYWORD=班主任
+# 留空=转发器发来的通知全部转发；填写关键字才按内容过滤
+WECHAT_WEBHOOK_KEYWORD=
 ```
 
 请求地址：
@@ -172,7 +173,7 @@ WECHAT_WEBHOOK_KEYWORD=班主任
 https://你的域名/wechat-webhook/你的secret
 ```
 
-只包含“班主任”的通知会被转发，直接调用班牌接口，不经过 AI。内网运行时需要 Cloudflare Tunnel 等固定 HTTPS 入口；公网服务器可用反向代理转发到 8080。
+转发器发来的通知会全部转发（`WECHAT_WEBHOOK_KEYWORD` 留空即不按内容过滤）；服务端自动识别发送者用户名并清理短信转发器元数据，直接调用班牌接口，不经过 AI。内网运行时需要 Cloudflare Tunnel 等固定 HTTPS 入口；公网服务器可用反向代理转发到 8080。
 
 ## Web 控制台
 
