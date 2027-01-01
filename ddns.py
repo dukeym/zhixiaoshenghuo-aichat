@@ -53,6 +53,7 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -65,6 +66,8 @@ from app_logging import get_logger
 
 API_BASE = "https://api.cloudflare.com/client/v4"
 IP_ENDPOINTS = (
+    "https://myip4.ipip.net",
+    "https://myip.ipip.net",
     "https://api.ipify.org",
     "https://ipv4.icanhazip.com",
     "https://ifconfig.me/ip",
@@ -90,7 +93,10 @@ def public_ip(session: requests.Session) -> str:
         try:
             response = session.get(url, timeout=8)
             response.raise_for_status()
-            value = response.text.strip().splitlines()[0].strip()
+            text = response.text.strip()
+            # ipip 返回“当前 IP：1.2.3.4 来自于：…”，ipify/icanhazip 返回纯 IP
+            match = re.search(r"(?<!\d)(\d{1,3}(?:\.\d{1,3}){3})(?!\d)", text)
+            value = match.group(1) if match else text.splitlines()[0].strip()
             return str(ipaddress.IPv4Address(value))
         except Exception as exc:  # 单个源失败就换下一个
             errors.append(f"{url} → {exc}")
