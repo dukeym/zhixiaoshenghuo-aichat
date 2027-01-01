@@ -6,6 +6,7 @@ from datetime import datetime
 
 import requests
 
+import config
 from chat_api import ChatAPI
 from app_logging import get_logger
 
@@ -82,7 +83,7 @@ def notify_ntfy(text: str) -> bool:
         session = requests.Session()
         session.trust_env = False
         response = session.post(
-            f"https://ntfy.sh/{NTFY_TOPIC}",
+            f"{config.NTFY_BASE_URL}/{NTFY_TOPIC}",
             data=text.encode("utf-8"),
             headers={"Title": "chat-monitor"},
             timeout=15,
