@@ -79,6 +79,7 @@ COMMANDS = {
     "/task pause 编号": "暂停任务",
     "/task resume 编号": "恢复任务",
     "/stats": "查看聊天和宠物统计",
+    "/撤回": "撤回机器人最近发送的消息（/撤回 N 撤回最近 N 条）",
     "/qitian": "查看七天学堂最新成绩（仅杜酉莫本人账号可看）",
     "/xuekao": "查询河北学考成绩",
 }
@@ -161,6 +162,8 @@ class AIService:
         self.lyrics = LyricsService()
         self.pet = PetService()
         self.bridge = MessageBridge() if enable_bridge else None
+        # bot 启动时注入：回调 (account_id, raw_text) -> 撤回结果文本
+        self.recall_handler = None
         self.pending_clear = None
         saved_provider = self.db.get_setting(
             "active_provider",
@@ -187,8 +190,20 @@ class AIService:
     def reply_to(self, message: dict, account_id: str | None = None) -> str:
         """针对一条新消息生成回复；account_id 用来隔离各班牌账号的上下文。"""
 
-        raw_text = message["messageContent"].strip()
+        raw_content = message.get("messageContent")
+        raw_text = raw_content.strip() if isinstance(raw_content, str) else ""
+        if not raw_text:
+            return "这条消息没有可处理的文字内容。"
         command = raw_text.lower()
+
+        if (
+            command in {"/撤回", "/recall"}
+            or command.startswith("/撤回 ")
+            or command.startswith("/recall ")
+        ):
+            if not self.recall_handler:
+                return "当前模式不支持撤回消息，请使用 bot.py 或网页控制台。"
+            return self.recall_handler(account_id or "default", raw_text)
 
         if command == "/help" or command.startswith("/help "):
             target = command.split(None, 1)[1] if " " in command else ""
@@ -513,6 +528,9 @@ class AIService:
             )
 
         for item in history:
+            content = (item.get("message_content") or "").strip()
+            if not content:
+                continue
             if int(item["place"]) == 1:
                 role = "user"
             else:
@@ -521,7 +539,7 @@ class AIService:
             messages.append(
                 {
                     "role": role,
-                    "content": item["message_content"].strip(),
+                    "content": content,
                 }
             )
 

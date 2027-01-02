@@ -35,6 +35,8 @@ COLUMNS = (
     "student_guid",
     "login_guid",
     "ding_corp_id",
+    "guardian_guid",
+    "relation",
     "cookie_refreshed_at",
 )
 
@@ -71,6 +73,8 @@ class AccountStore:
                     student_guid TEXT NOT NULL DEFAULT '',
                     login_guid TEXT NOT NULL DEFAULT '',
                     ding_corp_id TEXT NOT NULL DEFAULT '',
+                    guardian_guid TEXT NOT NULL DEFAULT '',
+                    relation TEXT NOT NULL DEFAULT '家长',
                     cookie_refreshed_at TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL DEFAULT ''
@@ -85,6 +89,14 @@ class AccountStore:
             if "alias" not in columns:
                 conn.execute(
                     "ALTER TABLE chat_accounts ADD COLUMN alias TEXT NOT NULL DEFAULT ''"
+                )
+            if "guardian_guid" not in columns:
+                conn.execute(
+                    "ALTER TABLE chat_accounts ADD COLUMN guardian_guid TEXT NOT NULL DEFAULT ''"
+                )
+            if "relation" not in columns:
+                conn.execute(
+                    "ALTER TABLE chat_accounts ADD COLUMN relation TEXT NOT NULL DEFAULT '家长'"
                 )
             conn.commit()
 
@@ -113,6 +125,8 @@ class AccountStore:
                 "student_guid": config.STUDENT_GUID,
                 "login_guid": config.LOGIN_GUID,
                 "ding_corp_id": config.DING_CORP_ID,
+                "guardian_guid": getattr(config, "GUARDIAN_GUID", ""),
+                "relation": "家长",
             }
         )
         return True
@@ -186,6 +200,8 @@ class AccountStore:
             "student_guid",
             "login_guid",
             "ding_corp_id",
+            "guardian_guid",
+            "relation",
         ]
         values = []
         for field in fields:
@@ -193,6 +209,8 @@ class AccountStore:
                 values.append(account_id)
             elif field == "enabled":
                 values.append(1 if account.get(field, True) else 0)
+            elif field == "relation":
+                values.append(str(account.get(field) or "家长"))
             else:
                 values.append(str(account.get(field, "") or ""))
         placeholders = ", ".join("?" for _ in fields)

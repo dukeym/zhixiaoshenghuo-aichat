@@ -1,4 +1,4 @@
-"""接收手机短信转发器的微信通知。"""
+"""接收手机短信转发器的通知：微信通知 / 验证码短信，转发到班牌。"""
 
 import json
 import re
@@ -28,8 +28,20 @@ class WeChatWebhook:
     _SENDER_RE = re.compile(
         r"^([\u4e00-\u9fffA-Za-z0-9_·+@()（）\-]{1,24})\s*[:：]\s*(.+)$"
     )
+    # 短信模板里带了发送方号码时：号码 + 冒号 + 正文。
+    _SMS_SENDER_RE = re.compile(r"^(\+?\d[\d\- ]{4,})\s*[:：]\s*(.+)$")
 
-    def __init__(self, send_func, logger, host, port, secret, keyword=""):
+    def __init__(
+        self,
+        send_func,
+        logger,
+        host,
+        port,
+        secret,
+        keyword="",
+        sms_secret="",
+        sms_keyword="",
+    ):
         self.send_func = send_func
         self.logger = logger
         self.host = host
@@ -37,6 +49,9 @@ class WeChatWebhook:
         self.secret = secret.strip("/")
         # 留空时不按内容过滤，转发器发来的通知全部转发。
         self.keyword = (keyword or "").strip()
+        self.sms_secret = (sms_secret or "").strip("/")
+        # 留空=短信全部转发；填写关键字（支持正则，如 验证码|校验码）才按内容过滤。
+        self.sms_keyword = (sms_keyword or "").strip()
 
     def _parse_message(self, message):
         """清理转发器元数据，返回 (发送者用户名, 正文)。"""
@@ -46,7 +61,7 @@ class WeChatWebhook:
 
         # 先去掉末尾 UID/时间，例如「张三 UID: 12345 2026-12-28 08:43:07」。
         text = self._UID_SUFFIX_RE.sub("", text).strip()
-        # 去掉开头的应用名和消息条数，例如「微信(2条) 」。
+        # 去掉开头的应用名和消息条数，例如「微信(2条)」。
         for _ in range(3):
             cleaned = self._PREFIX_RE.sub("", text, count=1).strip()
             if cleaned == text:
@@ -70,6 +85,25 @@ class WeChatWebhook:
 
         return sender, content
 
+    def _parse_sms(self, message):
+        """返回 (发送方号码, 短信正文)。"""
+        text = " ".join(str(message).split())
+        if not text:
+            return "", ""
+        sender_match = self._SMS_SENDER_RE.match(text)
+        if sender_match:
+            return sender_match.group(1).strip(), sender_match.group(2).strip()
+        return "", text
+
+    def _keyword_matched(self, keyword, message):
+        """关键字过滤：支持用 | 分隔多个词或正则。"""
+        if not keyword:
+            return True
+        try:
+            return re.search(keyword, message, re.IGNORECASE) is not None
+        except re.error:
+            return keyword in message
+
     def _clean_message(self, message):
         """兼容旧调用：返回清理后的正文。"""
         return self._parse_message(message)[1]
@@ -79,10 +113,19 @@ class WeChatWebhook:
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                expected = "/wechat-webhook"
+                path = self.path.split("?", 1)[0].rstrip("/")
+                wechat_path = "/wechat-webhook"
                 if owner.secret:
-                    expected += "/" + owner.secret
-                if self.path.split("?", 1)[0].rstrip("/") != expected:
+                    wechat_path += "/" + owner.secret
+                sms_path = "/sms-webhook"
+                if owner.sms_secret:
+                    sms_path += "/" + owner.sms_secret
+
+                if path == wechat_path:
+                    kind = "wechat"
+                elif path == sms_path:
+                    kind = "sms"
+                else:
                     self._reply(404, "not found")
                     return
 
@@ -92,42 +135,59 @@ class WeChatWebhook:
                     content_type = self.headers.get("Content-Type", "")
                     if "json" in content_type:
                         payload = json.loads(raw or "{}")
-                        message = payload.get("text") or payload.get("msg") or payload.get("message") or ""
+                        message = (
+                            payload.get("text")
+                            or payload.get("msg")
+                            or payload.get("message")
+                            or ""
+                        )
                     else:
                         message = parse_qs(raw).get("msg", [raw])[0]
                     message = str(message).strip()
+
+                    if kind == "wechat":
+                        label = "微信"
+                        keyword = owner.keyword
+                    else:
+                        label = "短信"
+                        keyword = owner.sms_keyword
+
                     if not message:
-                        owner.logger.info("微信通知内容为空，已忽略")
+                        owner.logger.info("%s通知内容为空，已忽略", label)
                         self._reply(200, "ignored")
                         return
 
-                    if owner.keyword and owner.keyword not in message:
-                        owner.logger.info("微信通知未匹配关键词，已忽略")
+                    if not owner._keyword_matched(keyword, message):
+                        owner.logger.info("%s通知未匹配关键词，已忽略", label)
                         self._reply(200, "ignored")
                         return
 
-                    sender, content = owner._parse_message(message)
+                    if kind == "wechat":
+                        sender, content = owner._parse_message(message)
+                    else:
+                        sender, content = owner._parse_sms(message)
                     if not content:
-                        owner.logger.info("微信通知正文为空，已忽略")
+                        owner.logger.info("%s通知正文为空，已忽略", label)
                         self._reply(200, "ignored")
                         return
 
                     received_at = datetime.now().strftime("%Y-%m-%d %H:%M")
                     header = (
-                        f"[微信] {sender} {received_at}\n"
+                        f"[{label}] {sender} {received_at}\n"
                         if sender
-                        else f"[微信] {received_at}\n"
+                        else f"[{label}] {received_at}\n"
                     )
                     parts = send_parts(owner.send_func, content, prefix=header)
                     owner.logger.info(
-                        "已转发微信通知，发送者=%s，长度=%s，分成=%s段",
+                        "已转发%s通知，发送者=%s，长度=%s，分成=%s段",
+                        label,
                         sender or "-",
                         len(content),
                         len(parts),
                     )
                     self._reply(200, "ok")
                 except Exception as exc:
-                    owner.logger.exception("微信 Webhook 处理失败：%s", exc)
+                    owner.logger.exception("Webhook 处理失败：%s", exc)
                     self._reply(500, "error")
 
             def _reply(self, status, body):
@@ -144,4 +204,5 @@ class WeChatWebhook:
         server = ThreadingHTTPServer((self.host, self.port), Handler)
         Thread(target=server.serve_forever, name="wechat-webhook", daemon=True).start()
         self.logger.info("微信 Webhook 已启动：端口=%s", self.port)
+        self.logger.info("短信验证码 Webhook 已启动：端口=%s", self.port)
         return server

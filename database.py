@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from app_logging import safe_text
@@ -18,7 +19,7 @@ class Database:
         self._init_db()
 
     def _connect(self):
-        return sqlite3.connect(self.db_path)
+        return sqlite3.connect(self.db_path, timeout=10)
 
     def _init_db(self):
         with self._connect() as conn:
@@ -68,6 +69,23 @@ class Database:
                 )
                 """
             )
+            # 机器人自己发出的消息记录，供 /撤回 找回最近几条消息的 messageGuid。
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS bot_sent_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    account_id TEXT NOT NULL DEFAULT 'default',
+                    message_guid TEXT NOT NULL DEFAULT '',
+                    message_content TEXT NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    recalled INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sent_messages_account "
+                "ON bot_sent_messages(account_id, recalled, id)"
+            )
             conn.commit()
 
     def message_exists(self, message_guid: str, account_id: str | None = None) -> bool:
@@ -92,7 +110,11 @@ class Database:
             row = conn.execute(sql, params).fetchone()
         return row is not None and int(row[0]) == 0
 
-    def save_message(self, message: dict, account_id: str = DEFAULT_ACCOUNT_ID):
+    def save_message(self, message: dict, account_id: str = DEFAULT_ACCOUNT_ID,
+                     processed: int = 0):
+        content = message.get("messageContent")
+        if content is None:
+            content = ""
         with self._connect() as conn:
             conn.execute(
                 """
@@ -105,14 +127,15 @@ class Database:
                     processed,
                     replied
                 )
-                VALUES (?, ?, ?, ?, ?, 0, 0)
+                VALUES (?, ?, ?, ?, ?, ?, 0)
                 """,
                 (
                     message["messageGuid"],
                     account_id or DEFAULT_ACCOUNT_ID,
-                    safe_text(message["messageContent"].strip()),
-                    int(message["place"]),
-                    message["insertTime"],
+                    safe_text(str(content).strip()),
+                    int(message.get("place") or 0),
+                    message.get("insertTime") or "",
+                    int(processed),
                 ),
             )
             conn.commit()
@@ -136,6 +159,58 @@ class Database:
         with self._connect() as conn:
             conn.execute(sql, params)
             conn.commit()
+
+    def save_sent_message(self, account_id: str, content: str,
+                          message_guid: str = "") -> int:
+        """记录一条机器人发出的消息，返回记录 id。"""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO bot_sent_messages
+                    (account_id, message_guid, message_content, sent_at, recalled)
+                VALUES (?, ?, ?, ?, 0)
+                """,
+                (
+                    account_id or DEFAULT_ACCOUNT_ID,
+                    message_guid or "",
+                    safe_text(str(content or "").strip()),
+                    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                ),
+            )
+            conn.commit()
+            return int(cursor.lastrowid)
+
+    def get_recent_sent_messages(self, account_id: str, limit: int = 10) -> list[dict]:
+        """最近未撤回的机器人消息，按发送先后倒序（最新在前）。"""
+        with self._connect() as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT id, message_guid, message_content, sent_at
+                FROM bot_sent_messages
+                WHERE account_id = ? AND recalled = 0
+                ORDER BY id DESC LIMIT ?
+                """,
+                (account_id or DEFAULT_ACCOUNT_ID, int(limit)),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def update_sent_message_guid(self, record_id: int, message_guid: str):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE bot_sent_messages SET message_guid = ? WHERE id = ?",
+                (message_guid or "", int(record_id)),
+            )
+            conn.commit()
+
+    def mark_sent_recalled(self, record_id: int):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE bot_sent_messages SET recalled = 1 WHERE id = ?",
+                (int(record_id),),
+            )
+            conn.commit()
+
     def get_recent_messages(
         self,
         limit: int = 20,

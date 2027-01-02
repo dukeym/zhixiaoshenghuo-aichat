@@ -27,6 +27,7 @@ import board_relay
 import chat_accounts
 import config
 import runtime_switches
+import simulate
 import web_auth
 import web_terminal
 from database import Database
@@ -108,6 +109,8 @@ GUEST_BLOCKED_PATHS = {
     "/api/relay-log",
     "/api/pet",
     "/api/pet/action",
+    "/api/simulate/send",
+    "/api/simulate/messages",
 }
 UNBOUND_ACCOUNT = {"id": "", "name": "未绑定班牌", "role": "访客账号"}
 
@@ -920,6 +923,77 @@ def create_app(service=None, database=None, username=None, password=None, termin
         config.SEARCH_PROVIDER = provider
         db.save_setting("active_search_provider", provider)
         return jsonify({"ok": True, "provider": provider})
+
+    def _simulate_api(account_id: str):
+        """按账号配置新建一个临时 ChatAPI（模拟发送和读取历史用）。"""
+        row = account_store.get(account_id)
+        if not row:
+            return None, None
+
+        def on_credentials_change(cookie: str = "", authorization: str = ""):
+            account_store.update_credentials(
+                account_id, cookie=cookie, authorization=authorization,
+            )
+
+        return row, simulate.build_api(row, on_credentials_change=on_credentials_change)
+
+    @app.post("/api/simulate/send")
+    def simulate_send():
+        if not is_admin():
+            return jsonify({"ok": False, "error": "只有管理员能模拟发送消息"}), 403
+        payload = request.get_json(silent=True) or {}
+        account_id = str(payload.get("account_id") or "").strip() or current_account()["id"]
+        allowed = {item["id"] for item in account_list()}
+        if not account_id or account_id not in allowed:
+            return jsonify({"ok": False, "error": "账号不存在或不属于当前身份"}), 400
+        direction = str(payload.get("direction") or "").strip()
+        content = str(payload.get("content") or "").strip()
+        if not content:
+            return jsonify({"ok": False, "error": "请输入要模拟发送的内容"}), 400
+        if len(content) > simulate.MAX_CONTENT_LENGTH:
+            return jsonify({
+                "ok": False,
+                "error": f"单条模拟消息最多 {simulate.MAX_CONTENT_LENGTH} 字",
+            }), 400
+        row, chat_api = _simulate_api(account_id)
+        if not row:
+            return jsonify({"ok": False, "error": "找不到这个班牌账号"}), 404
+        try:
+            result = simulate.send_simulated(chat_api, direction, content, row)
+        except simulate.SimulateError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except Exception as exc:
+            return jsonify({"ok": False, "error": f"发送失败：{exc}"}), 502
+        try:
+            db.save_setting(
+                f"last_simulate:{account_id}",
+                f"{result['direction_label']} {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
+                f"{result['messageGuid'] or ''}".strip(),
+            )
+        except Exception:
+            pass
+        return jsonify({"ok": True, "result": result})
+
+    @app.get("/api/simulate/messages")
+    def simulate_messages():
+        if not is_admin():
+            return jsonify({"ok": False, "error": "只有管理员能查看模拟消息"}), 403
+        account_id = str(request.args.get("account_id") or "").strip() or current_account()["id"]
+        allowed = {item["id"] for item in account_list()}
+        if not account_id or account_id not in allowed:
+            return jsonify({"ok": False, "error": "账号不存在或不属于当前身份"}), 400
+        try:
+            limit = min(max(int(request.args.get("limit", "30")), 1), 50)
+        except ValueError:
+            limit = 30
+        row, chat_api = _simulate_api(account_id)
+        if not row:
+            return jsonify({"ok": False, "error": "找不到这个班牌账号"}), 404
+        try:
+            items = simulate.fetch_recent_messages(chat_api, limit=limit)
+        except Exception as exc:
+            return jsonify({"ok": False, "error": f"读取聊天记录失败：{exc}"}), 502
+        return jsonify({"ok": True, "messages": items})
 
     @app.get("/api/messages")
     def messages():

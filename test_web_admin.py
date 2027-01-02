@@ -68,6 +68,61 @@ class WebAdminTest(unittest.TestCase):
         )
 
 
+    def test_simulate_page_and_send_route(self):
+        from unittest.mock import patch
+
+        self.login()
+        body = self.client.get("/").get_data(as_text=True)
+        self.assertIn('data-view="simulate"', body)
+        self.assertIn("模拟消息", body)
+
+        class FakeSimAPI:
+            def __init__(self):
+                self.sent = []
+
+            def send_message(self, content, track=True):
+                self.sent.append((content, track))
+                return {"messageCode": 200}
+
+            def get_history(self, page_num=1, page_size=30):
+                return [{
+                    "messageGuid": "g1",
+                    "messageContent": "测试消息",
+                    "place": 1,
+                    "insertTime": "2026-12-20 10:00:00",
+                }]
+
+        fake = FakeSimAPI()
+        with patch.object(web_admin.simulate, "build_api", return_value=fake):
+            res = self.client.post(
+                "/api/simulate/send",
+                json={
+                    "account_id": "default",
+                    "direction": "guardian_to_student",
+                    "content": "模拟家长消息",
+                },
+                headers=CLIENT_HEADER,
+            )
+            self.assertEqual(res.status_code, 200, res.get_json())
+            data = res.get_json()
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["result"]["direction_label"], "家长 → 学生")
+            self.assertEqual(fake.sent[-1], ("模拟家长消息", False))
+
+            res = self.client.get("/api/simulate/messages?account_id=default&limit=10")
+            self.assertEqual(res.status_code, 200, res.get_json())
+            messages = res.get_json()["messages"]
+            self.assertEqual(messages[-1]["direction_label"], "学生 → 家长")
+            self.assertEqual(messages[-1]["content"], "测试消息")
+
+        # 空内容在进入 API 前就被拒绝
+        res = self.client.post(
+            "/api/simulate/send",
+            json={"account_id": "default", "direction": "guardian_to_student", "content": "  "},
+            headers=CLIENT_HEADER,
+        )
+        self.assertEqual(res.status_code, 400)
+
     def test_wrong_password_rejected(self):
         response = self.login("bad")
         self.assertEqual(response.status_code, 401)

@@ -220,6 +220,19 @@ https://webhook.dukeym.xyz/wechat-webhook/<WECHAT_WEBHOOK_SECRET>
 
 Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`，不调用聊天模型，也不写入普通 AI 对话上下文。
 
+### 5.1 验证码短信 Webhook
+
+同一个 HTTP 服务（8080）上多挂了一个路径：
+
+```text
+POST https://webhook.dukeym.xyz/sms-webhook/<SMS_WEBHOOK_SECRET>
+```
+
+- `SMS_WEBHOOK_SECRET` 留空时沿用 `WECHAT_WEBHOOK_SECRET`（所以直接用 `/sms-webhook/<微信的secret>` 也能通）。
+- JSON 模板同样 `{"text":"[msg]"}`；模板写成 `{"text":"[from]: [msg]"}` 时会识别出发送方号码，抬头变成 `[短信] 106xxx 时间`。
+- `SMS_WEBHOOK_KEYWORD` 为空时短信全部转发；填了就用正则匹配（不区分大小写，如 `验证码|校验码|动态码`），不匹配返回 `ignored`。
+- 不经过 AI，直接走 `send_parts` 发到 default 主账号班牌，与微信 Webhook 共用同一个发送函数。
+
 ## 6. ntfy 联系人通道
 
 ```text
@@ -303,7 +316,7 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 ```text
 顶部栏（sticky，56px）：只有标题「班牌助手控制台 · 智校生活 AI 助手」，不放图标和按钮
 ├─ 左侧边栏（216px）
-│    ├─ 导航：概览、功能开关、聊天模型、搜索模型、消息记录、运行日志、宠物状态、班牌互聊、网页终端、账号
+│    ├─ 导航：概览、功能开关、聊天模型、搜索模型、消息记录、模拟消息、运行日志、宠物状态、班牌互聊、网页终端、账号
 │    └─ 底部：服务状态点+时间、轮询/PID、班牌账号切换、退出登录
 └─ 内容区：只渲染当前视图（#/overview、#/switches …），hash 路由切换
 ```
@@ -314,6 +327,7 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
   - 首页「最近消息」取 `/api/messages` 返回数组的**尾部** 5 条（接口按 `insert_time` 正序返回，旧→新），渲染时再反过来让最新一条在最上；首页也会跟着 5 秒轮询刷新，不再停在登录那一刻（2026-12-20 修：原来取的是 `slice(0,4)`，拿到的是最旧的 4 条，而且只有消息页才轮询）。
   - 后端排序契约由 `test_web_admin.WebAdminTest.test_messages_endpoint_returns_newest_last` 锁住（写 5 条、`limit=3`，断言返回第 2~4 条）。
 - 消息/日志视图各自有下拉（15/30/50 条、80/200/500 行）和刷新按钮，只在切到该视图时轮询，省请求。
+- 模拟消息（管理员专属）：支持「学生端 → 家长」（`/main/dVideo/user-sent-message`，会触发机器人）和「家长端 → 学生班牌」（`/main/leave/msg/guardian-sent-message`，不会触发机器人）两个方向，单条最多 150 字；底部实时从平台拉最近 30 条记录预览。接口为 `POST /api/simulate/send` 和 `GET /api/simulate/messages`，操作模板见根目录 `模拟消息操作模板.md`。
 - 管理员专属的「网页终端」视图把 xterm.js + 本地 PTY 做的 Web SSH 嵌在侧边栏里，详见 8.3。
 - 窄屏（≤820px）改成 Material 风格抽屉：顶栏只留汉堡按钮 + 标题，点开后侧边栏从左侧滑出（272px，带半透明遮罩），导航、状态、账号、退出都在抽屉里；点遮罩、点导航项或窗口变宽都会自动收起。
 
@@ -333,11 +347,12 @@ Webhook 代码在 `wechat_webhook.py`。它直接调用 `ChatAPI.send_message`�
 - 改密码走 `POST /api/password`（原密码 + 新密码，至少 6 位，不能和原密码相同），前端在「账号」页有表单；改完 `must_change` 归零。
 - 前端靠 `body.guest` 一个 class 收权：隐藏 5 个导航项和 `.admin-only` 区块，概览换成 4 张卡。
 
-班牌账号存在 `chat_bot.db` 的 `chat_accounts` 表（`id / name / role / owner / enabled / authorization / cookie / unit_guid / guardian_id / student_id / student_guid / login_guid / ding_corp_id / cookie_refreshed_at`）：
+班牌账号存在 `chat_bot.db` 的 `chat_accounts` 表（`id / name / role / owner / enabled / authorization / cookie / unit_guid / guardian_id / student_id / student_guid / login_guid / ding_corp_id / guardian_guid / relation / cookie_refreshed_at`）：
 
 - 首次启动用 `.env` 里原来的单账号配置建 `id='default'` 的默认账号（`name=WEB_ACCOUNT_NAME`，`owner=WEB_ADMIN_USER`），老部署行为不变。
 - `owner` 对应登录账号：管理员能看到全部班牌账号，访客只能看到 `owner` 是自己的（现在 `jbx` 名下没有，所以看到空列表）。
-- `bot.py` 启动时按 `chat_accounts` 里所有 `enabled=1` 的账号各建一个 `MessageProcessor + MessageAssembler`，每轮依次轮询并分别回复；`messages.account_id` 和 `conversation_memory.memory_key` 按账号隔离上下文。每日天气、定时任务、ntfy 转发和微信 Webhook 仍走 `default` 主账号。
+- `bot.py` 启动时按 `chat_accounts` 里所有 `enabled=1` 的账号各建一个 `MessageProcessor + MessageAssembler`，每轮依次轮询；每个账号有自己的后台回复线程（`AccountWorker`），慢查询（`/xuekao` 等）不会阻塞其他账号或主轮询；`messages.account_id` 和 `conversation_memory.memory_key` 按账号隔离上下文。每日天气、定时任务、ntfy 转发和微信 Webhook 仍走 `default` 主账号。
+- 每条消息处理前会做类型过滤：语音/空消息/撤回占位不进入 AI（避免 `messageContent` 为空时报错或触发空回复）；每个账号第一次轮询如果数据库里没有历史，会先把当前历史记为已处理作为水位线，避免新账号把旧消息全部回复一遍。
 - 控制台「消息记录」和概览统计按当前选中的班牌账号过滤（`/api/accounts/select` 切换）。
 - 现在线上三个班牌账号：`default`（杜酉莫家长）、`duyoumo_gege`（杜酉莫哥哥，短名 `dym`）、`jbx`（冀秉轩家长，短名 `jbx`，同学 `冀秉轩` / student `3000000001212514076`）。三者同校同 `unit_guid`，但 `default` 与 `duyoumo_gege` 是同一学生的两个家长账号，互聊只配 `dym ↔ jbx`。
 - `jbx` 的凭证来自家长手机钉钉的抓包（`1/request.json` 里的 `authorization` + `acw_tc` cookie），`guardian_id=1754604731028`、`student_guid=4cba9b42-...`；上线后第一次启动即「登录接口刷新成功」，说明抓包凭证是活的，后续由 `chat_api.py` 自动续期。

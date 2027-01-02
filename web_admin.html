@@ -376,6 +376,11 @@
   .row .text { flex: 1; min-width: 0; }
   .row .title { font-weight: 600; }
   .row .desc { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .simulate-box { padding: 15px; display: flex; flex-direction: column; gap: 12px; }
+  .simulate-line { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .simulate-line label { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+  .simulate-box textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 76px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; line-height: 1.5; }
+  .simulate-box textarea:focus { outline: none; border-color: var(--accent-border); }
 
   .toggle {
     position: relative; flex: 0 0 auto;
@@ -658,6 +663,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="20" y2="6"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="8" y1="18" x2="20" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
       消息记录
     </a>
+    <a class="nav-item admin-only" data-view="simulate" href="#/simulate">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v12H8l-4 3z"/><path d="M9 10h6"/><path d="M9 13h4"/></svg>
+      模拟消息
+    </a>
     <a class="nav-item" data-view="log" href="#/log">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 8 9 12 5 16"/><line x1="12" y1="16" x2="19" y2="16"/></svg>
       运行日志
@@ -796,6 +805,47 @@
         </div>
       </div>
       <div class="panel" id="messages"><div class="empty">加载中…</div></div>
+    </section>
+
+    <section class="view admin-only" data-view="simulate">
+      <div class="view-head">
+        <div>
+          <h2>模拟消息</h2>
+          <p>模拟学生班牌端或家长端互相发消息，用来测试机器人链路</p>
+        </div>
+        <div class="tools">
+          <button class="ghost" id="simulate-refresh">刷新</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="simulate-box">
+          <div class="simulate-line">
+            <label>班牌账号
+              <select class="ghost" id="simulate-account"></select>
+            </label>
+            <label>发送方向
+              <select class="ghost" id="simulate-direction">
+                <option value="student_to_guardian">模拟学生端 → 家长（会触发机器人回复）</option>
+                <option value="guardian_to_student">模拟家长端 → 学生班牌（不会触发机器人）</option>
+              </select>
+            </label>
+          </div>
+          <textarea id="simulate-content" rows="3" maxlength="150" placeholder="输入要模拟发送的内容（单条最多 150 字）"></textarea>
+          <div class="simulate-line">
+            <button id="simulate-send">发送模拟消息</button>
+            <span class="hint" id="simulate-result">学生端 → 家长走班牌发送接口，会出现在聊天里并触发机器人；家长端 → 学生走家长回复接口。</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:14px">
+        <div class="panel-head">
+          <b>最近消息</b>
+          <span class="hint">从平台实时读取最近 30 条</span>
+        </div>
+        <div id="simulate-messages"><div class="empty">加载中…</div></div>
+      </div>
     </section>
 
     <section class="view admin-only" data-view="log">
@@ -987,7 +1037,7 @@
 <script src="/assets/terminal/addon-fit.min.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "pet", "pairs", "terminal", "files", "account"];
+const VIEWS = ["overview", "switches", "chat", "search", "messages", "log", "simulate", "pet", "pairs", "terminal", "files", "account"];
 const state = { status: null, accounts: [], view: "overview", loggedIn: false,
                 session: null, role: "", mustChange: false };
 let toastTimer = null;
@@ -1079,6 +1129,7 @@ function switchView(name) {
   if (narrow()) setDrawer(false);
   if (name === "messages") loadMessages();
   if (name === "log") loadLog();
+  if (name === "simulate") loadSimulate();
   if (name === "pet") loadPet();
   if (name === "pairs") loadPairs();
   if (name === "terminal") enterTerminal();
@@ -1258,6 +1309,98 @@ $("pair-add").addEventListener("click", async () => {
     toast("配对已添加");
     loadPairs();
   } catch (err) { toast(err.message, true); }
+});
+
+/* ---------- 模拟消息 ---------- */
+let simulateAccountId = "";
+
+function renderSimulateMessages(items) {
+  const box = $("simulate-messages");
+  if (!items || !items.length) {
+    box.innerHTML = '<div class="empty">还没有消息记录</div>';
+    return;
+  }
+  box.innerHTML = items.map((item) => `
+    <div class="msg">
+      <div class="top">
+        <span class="tag ${item.direction === "guardian_to_student" ? "reply" : ""}">${esc(item.direction_label)}</span>
+        <span class="time">${esc(item.time)}</span>
+      </div>
+      <div class="body">${esc(item.content)}</div>
+    </div>`).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+async function loadSimulateMessages() {
+  const accountId = $("simulate-account").value;
+  if (!accountId) {
+    $("simulate-messages").innerHTML = '<div class="empty">还没有班牌账号</div>';
+    return;
+  }
+  try {
+    const data = await api("/api/simulate/messages?account_id=" + encodeURIComponent(accountId) + "&limit=30");
+    renderSimulateMessages(data.messages || []);
+  } catch (err) {
+    if (err.message !== "unauthorized") {
+      $("simulate-messages").innerHTML = `<div class="empty">读取失败：${esc(err.message)}</div>`;
+    }
+  }
+}
+
+async function loadSimulate() {
+  try {
+    const data = await api("/api/accounts");
+    state.accounts = data.accounts || [];
+    const select = $("simulate-account");
+    const keep = simulateAccountId || select.value || data.current || "";
+    select.innerHTML = state.accounts.map((item) => (
+      `<option value="${esc(item.id)}">${esc(item.name)}${item.alias ? "（" + esc(item.alias) + "）" : ""}</option>`
+    )).join("") || '<option value="">无账号</option>';
+    if (keep && state.accounts.some((item) => item.id === keep)) {
+      select.value = keep;
+    } else if (data.current) {
+      select.value = data.current;
+    }
+    simulateAccountId = select.value || "";
+    await loadSimulateMessages();
+  } catch (err) {
+    if (err.message !== "unauthorized") toast("模拟页加载失败：" + err.message, true);
+  }
+}
+
+$("simulate-account").addEventListener("change", () => {
+  simulateAccountId = $("simulate-account").value;
+  loadSimulateMessages();
+});
+$("simulate-refresh").addEventListener("click", loadSimulate);
+$("simulate-send").addEventListener("click", async () => {
+  const accountId = $("simulate-account").value;
+  const direction = $("simulate-direction").value;
+  const content = $("simulate-content").value.trim();
+  if (!accountId) return toast("先选择班牌账号", true);
+  if (!content) return toast("请输入要模拟发送的内容", true);
+  if (content.length > 150) return toast("单条模拟消息最多 150 字", true);
+  const btn = $("simulate-send");
+  btn.disabled = true;
+  $("simulate-result").textContent = "正在发送…";
+  try {
+    const data = await api("/api/simulate/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account_id: accountId, direction: direction, content: content }),
+    });
+    const result = data.result || {};
+    $("simulate-result").textContent = "已发送：" + (result.direction_label || direction)
+      + (result.messageGuid ? " · 消息 ID " + result.messageGuid : " · 平台已受理");
+    toast("模拟消息已发送");
+    $("simulate-content").value = "";
+    await loadSimulateMessages();
+  } catch (err) {
+    $("simulate-result").textContent = "发送失败：" + err.message;
+    if (err.message !== "unauthorized") toast("发送失败：" + err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 /* ---------- 网页终端（Web SSH） ---------- */
@@ -1513,6 +1656,7 @@ function startPolling() {
       if (state.view === "messages" || state.view === "overview") loadMessages();
     }, 5000),
     setInterval(() => { if (state.view === "log") loadLog(); }, 5000),
+    setInterval(() => { if (state.view === "simulate") loadSimulateMessages(); }, 5000),
   );
 }
 

@@ -1,3 +1,4 @@
+import threading
 import time
 
 from http.cookies import SimpleCookie
@@ -24,6 +25,9 @@ class ChatAPI:
     authorization 和 Set-Cookie（acw_tc）。所以接口返回 103、401/403 或
     非 JSON 登录页时，自动调它刷新 Cookie 后重试；另外定时主动刷新一次，
     刷新结果通过回调写回数据库，重启后仍然有效。
+
+    线程安全：轮询线程（拉历史）和后台回复线程（发消息）会共用同一个实例，
+    所有请求都在 RLock 内执行，避免 requests.Session / Cookie 并发竞争。
     """
 
     HISTORY_PATH = (
@@ -35,11 +39,17 @@ class ChatAPI:
         "/main/leave/msg/"
         "guardian-sent-message"
     )
+    DELETE_MESSAGE_PATH = (
+        "/main/leave/msg/"
+        "guardian-delete-message"
+    )
+    STUDENT_SEND_MESSAGE_PATH = "/main/dVideo/user-sent-message"
     HOME_URL = "https://shujuxiaoyuan.com/parent/"
     LOGIN_BY_DING_PATH = "/main/ding/V4LoginByDingUserId"
     COOKIE_NAME = "acw_tc"
 
-    def __init__(self, account: dict | None = None, on_credentials_change=None):
+    def __init__(self, account: dict | None = None, on_credentials_change=None,
+                 on_message_sent=None):
         account = dict(account or {})
         self.account_id = account.get("id") or "default"
         self.account_name = account.get("name") or self.account_id
@@ -50,11 +60,15 @@ class ChatAPI:
         self.student_guid = account.get("student_guid", config.STUDENT_GUID)
         self.login_guid = account.get("login_guid", config.LOGIN_GUID)
         self.ding_corp_id = account.get("ding_corp_id", config.DING_CORP_ID)
+        self.guardian_guid = account.get("guardian_guid", "")
+        self.relation = account.get("relation") or "家长"
         self.on_credentials_change = on_credentials_change
+        self.on_message_sent = on_message_sent
         self.last_auto_refresh = False
         self.last_cookie_refresh = 0.0
 
         self.session = requests.Session()
+        self._lock = threading.RLock()
 
         # User-Agent 尽量模拟你抓包时使用的客户端环境。
         self.session.headers.update({
@@ -133,6 +147,10 @@ class ChatAPI:
         响应头 Set-Cookie 会下发新的 acw_tc，请求结果里的 token 则可能
         是续期后的 authorization，一并更新并持久化。
         """
+        with self._lock:
+            return self._refresh_login_locked()
+
+    def _refresh_login_locked(self) -> bool:
         self.last_cookie_refresh = time.time()
         ok = False
         # 先清掉旧 Cookie 再调登录接口：抓包里的登录请求本身不带 Cookie，
@@ -261,8 +279,14 @@ class ChatAPI:
     def send_message(
         self,
         content: str,
+        track: bool = True,
     ) -> dict:
-        """向聊天平台发送一条消息。"""
+        """向聊天平台发送一条消息。
+
+        track=True 时会通过回调记录到 bot_sent_messages，供 `/撤回` 找回
+        最近发送的消息。撤回反馈本身传 track=False，避免把「已撤回 1 条」
+        也记进待撤回列表。
+        """
 
         content = safe_text(content)
 
@@ -280,7 +304,96 @@ class ChatAPI:
             }
         }
 
-        return self._send_request(url, payload)
+        result = self._send_request(url, payload)
+        if track and self.on_message_sent:
+            try:
+                self.on_message_sent(content, self.extract_message_guid(result))
+            except Exception as exc:
+                logger.warning(
+                    "[%s] 记录已发送消息失败：%s", self.account_name, exc,
+                )
+        return result
+
+    def send_student_message(
+        self,
+        content: str,
+        guardian_guid: str = "",
+        relation: str = "",
+        device_code: str = "",
+    ) -> dict:
+        """模拟学生/班牌端通过 `/main/dVideo/user-sent-message` 发消息给家长。
+
+        该接口不需要登录态，按抓包字段传学生身份、家长身份和单位信息。
+        主要给网页“模拟消息”测试用，不记录到机器人的已发送消息里。
+        """
+        content = safe_text(content)
+        payload = {
+            "messageType": 0,
+            "messageContent": {
+                "corpId": self.ding_corp_id,
+                "deviceCode": device_code or "",
+                "unitGuid": self.unit_guid,
+                "studentId": self.student_id,
+                "studentGuid": self.student_guid,
+                "userGuid": self.student_guid,
+                "guardianId": self.guardian_id,
+                "guardianGuid": guardian_guid or self.guardian_guid or "",
+                "loginGuid": self.login_guid,
+                "relation": relation or self.relation or "家长",
+                "isStaff": 0,
+                "messageContent": content,
+            },
+        }
+        return self._request_with_retry(
+            self.base_url + self.STUDENT_SEND_MESSAGE_PATH,
+            payload,
+            "学生发送",
+        )
+
+    def delete_messages(self, message_guid_list: list[str],
+                        delete_type: int = 2) -> dict:
+        """撤回（deleteType=2）或删除（deleteType=1）聊天消息。
+
+        接口来自拆包确认的 `/main/leave/msg/guardian-delete-message`，
+        请求体：`{"messageContent":{"unitGuid":...,"deleteType":2,
+        "messageGuidList":[...]}}`。
+        """
+        guids = [str(guid).strip() for guid in (message_guid_list or [])
+                 if str(guid).strip()]
+        if not guids:
+            return {"messageCode": 200, "messageContent": None}
+        payload = {
+            "messageContent": {
+                "unitGuid": self.unit_guid,
+                "deleteType": int(delete_type),
+                "messageGuidList": guids,
+            }
+        }
+        return self._request_with_retry(
+            self.base_url + self.DELETE_MESSAGE_PATH, payload, "撤回",
+        )
+
+    @staticmethod
+    def extract_message_guid(result: dict) -> str:
+        """从发送接口响应里尽量提取 messageGuid（没有就返回空串）。"""
+        if not isinstance(result, dict):
+            return ""
+        content = result.get("messageContent")
+        candidates = []
+        if isinstance(content, dict):
+            candidates.extend([
+                content.get("messageGuid"),
+                content.get("guid"),
+                content.get("messageId"),
+            ])
+        candidates.extend([
+            result.get("messageGuid"),
+            result.get("guid"),
+        ])
+        for value in candidates:
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
 
     def _send_request(self, url: str, payload: dict) -> dict:
         return self._request_with_retry(url, payload, "发送")
@@ -294,6 +407,10 @@ class ChatAPI:
         return isinstance(exc, ValueError)
 
     def _request_with_retry(self, url: str, payload: dict, name: str) -> dict:
+        with self._lock:
+            return self._request_with_retry_locked(url, payload, name)
+
+    def _request_with_retry_locked(self, url: str, payload: dict, name: str) -> dict:
         """对网络错误和 5xx 进行有限重试；登录失效时刷新 Cookie 后重试。"""
         attempts = max(1, config.REQUEST_RETRIES)
         refreshed = False

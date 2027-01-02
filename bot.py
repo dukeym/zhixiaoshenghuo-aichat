@@ -1,5 +1,7 @@
 import fcntl
 import os
+import queue
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +15,7 @@ from chat_accounts import AccountStore, DEFAULT_ACCOUNT_ID
 from database import Database
 from message_assembler import MessageAssembler
 from message_processor import MessageProcessor
+from recall import handle_recall
 from app_logging import get_logger
 from wechat_webhook import WeChatWebhook
 
@@ -81,6 +84,35 @@ def send_daily_weather(processor, ai):
         logger.exception("每日天气发送失败：%s", exc)
 
 
+def slow_command_ack(text: str) -> str:
+    """慢命令先回一句“正在查询”，结果出来再补发，避免用户以为没反应。"""
+    stripped = str(text or "").strip()
+    lower = stripped.lower()
+    if lower == "/xuekao" or lower.startswith("/xuekao "):
+        rest = lower[len("/xuekao"):].strip()
+        if rest and rest.split()[0] in {"list", "new", "help"}:
+            return ""
+        return "正在查询学考成绩，请稍等…"
+    if lower.startswith("/search "):
+        if lower[8:].strip() in {"help", "-h"}:
+            return ""
+        return "正在联网搜索，请稍等…"
+    if lower.startswith("/price "):
+        if lower[7:].strip() in {"help", "-h"}:
+            return ""
+        return "正在查询价格，请稍等…"
+    return ""
+
+
+def is_recall_command(text: str) -> bool:
+    command = str(text or "").strip().lower()
+    return (
+        command in {"/撤回", "/recall"}
+        or command.startswith("/撤回 ")
+        or command.startswith("/recall ")
+    )
+
+
 def build_pollers(db):
     """按 chat_accounts 表为每个启用的班牌账号建一套 processor + assembler。"""
     store = AccountStore(db.db_path)
@@ -101,89 +133,167 @@ def build_pollers(db):
     return pollers
 
 
-def poll_account(poller, ai, ai_send: bool, relay=None):
-    """轮询一个班牌账号并处理它的新消息。"""
+def process_message(poller, ai, ai_send: bool, relay, message):
+    """处理一条消息：分段拼接、互聊指令、慢命令提示、AI 回复与发送。"""
     processor = poller["processor"]
     assembler = poller["assembler"]
     account_id = processor.account_id
+    message = dict(message)
+
+    logger.info("[%s] 收到新消息 时间=%s 内容=%s ID=%s",
+                processor.account_name,
+                message.get("insertTime"),
+                message.get("messageContent"),
+                message.get("messageGuid"))
+
+    try:
+        assembled = assembler.feed(message.get("messageContent", ""))
+        if assembled.notice and ai_send:
+            for part in split_message(assembled.notice, 150):
+                processor.api.send_message(part)
+        if assembled.text is None:
+            # 这一段只是续行，等后续分段，先标记免得重复轮询。
+            processor.db.mark_processed(message["messageGuid"], account_id)
+            processor.db.mark_replied(message["messageGuid"], account_id)
+            logger.info("[%s] 已缓存分段，累计 %s 字",
+                        processor.account_name, assembler.pending_chars())
+            return
+        message = dict(message, messageContent=assembled.text)
+
+        # 班牌互聊：#dym 内容 / ##pair dym / ##off，命中就不进 AI
+        if relay is not None:
+            outcome = relay.handle(
+                account_id,
+                assembled.text,
+                message["messageGuid"],
+                send_enabled=ai_send,
+            )
+            if outcome.handled:
+                if outcome.reply and ai_send:
+                    for part in split_message(outcome.reply, 150):
+                        processor.api.send_message(part)
+                processor.db.mark_processed(message["messageGuid"], account_id)
+                processor.db.mark_replied(message["messageGuid"], account_id)
+                logger.info(
+                    "[%s] 互聊指令已处理：%s",
+                    processor.account_name,
+                    outcome.reply or "已转发",
+                )
+                return
+
+        recall_command = is_recall_command(assembled.text)
+
+        # 慢命令先回执，让对面知道已经收到、正在查。
+        if ai_send and not recall_command:
+            ack = slow_command_ack(assembled.text)
+            if ack:
+                try:
+                    processor.api.send_message(ack)
+                except Exception as exc:
+                    logger.warning("[%s] 发送慢命令回执失败：%s",
+                                   processor.account_name, exc)
+
+        reply = ai.reply_to(message, account_id=account_id)
+
+        logger.info("[%s] AI 回复: %s", processor.account_name, reply)
+
+        if ai_send:
+            replies = reply if isinstance(reply, list) else [reply]
+            parts = []
+            for item in replies:
+                parts.extend(split_message(item, 150))
+
+            for index, part in enumerate(parts, start=1):
+                logger.info("[%s] 发送第 %s/%s 条，共 %s 字",
+                            processor.account_name,
+                            index, len(parts), len(part))
+
+                # “已撤回 N 条”这种反馈不再记入待撤回列表，避免下次撤回撤到自己。
+                if recall_command:
+                    processor.api.send_message(part, track=False)
+                else:
+                    processor.api.send_message(part)
+
+                if index < len(parts):
+                    time.sleep(1)
+
+            processor.db.mark_processed(message["messageGuid"], account_id)
+            processor.db.mark_replied(message["messageGuid"], account_id)
+
+            logger.info("[%s] AI 回复已发送", processor.account_name)
+        else:
+            # 发送开关关闭时也标记已处理，避免这条消息每次轮询都重新进 AI。
+            processor.db.mark_processed(message["messageGuid"], account_id)
+            processor.db.mark_replied(message["messageGuid"], account_id)
+            logger.info("[%s] AI 发送开关已关闭，本次不会实际发送",
+                        processor.account_name)
+
+    except Exception as exc:
+        logger.exception("[%s] 处理消息失败: %s", processor.account_name, exc)
+
+
+class AccountWorker(threading.Thread):
+    """每个班牌账号一个后台回复线程，慢命令不会卡住主轮询和其他账号。"""
+
+    def __init__(self, poller, ai, relay):
+        super().__init__(
+            name=f"reply-{poller['processor'].account_id}",
+            daemon=True,
+        )
+        self.poller = poller
+        self.ai = ai
+        self.relay = relay
+        self.tasks = queue.Queue()
+        self._inflight = set()
+        self._lock = threading.Lock()
+
+    def enqueue(self, message: dict, ai_send: bool) -> bool:
+        guid = message["messageGuid"]
+        with self._lock:
+            if guid in self._inflight:
+                return False
+            self._inflight.add(guid)
+        self.tasks.put((message, bool(ai_send)))
+        return True
+
+    def stop(self):
+        self.tasks.put(None)
+
+    def run(self):
+        while True:
+            item = self.tasks.get()
+            if item is None:
+                self.tasks.task_done()
+                break
+            message, ai_send = item
+            guid = message["messageGuid"]
+            try:
+                process_message(self.poller, self.ai, ai_send, self.relay, message)
+            except Exception as exc:
+                logger.exception(
+                    "[%s] 后台处理消息异常: %s",
+                    self.poller["processor"].account_name, exc,
+                )
+            finally:
+                with self._lock:
+                    self._inflight.discard(guid)
+                self.tasks.task_done()
+
+
+def poll_account(poller, ai, ai_send: bool, relay=None):
+    """轮询一个班牌账号，把新消息交给它自己的后台回复线程。"""
+    processor = poller["processor"]
 
     # 定时用 authorization 调登录接口换新 Cookie，过期也能自动续上。
     processor.api.refresh_cookie_if_needed()
 
     messages = processor.poll()
-
+    worker = poller.get("worker")
     for message in messages:
-        logger.info("[%s] 收到新消息 时间=%s 内容=%s ID=%s",
-                    processor.account_name,
-                    message["insertTime"],
-                    message["messageContent"],
-                    message["messageGuid"])
-
-        try:
-            assembled = assembler.feed(message.get("messageContent", ""))
-            if assembled.notice and ai_send:
-                for part in split_message(assembled.notice, 150):
-                    processor.api.send_message(part)
-            if assembled.text is None:
-                # 这一段只是续行，等后续分段，先标记免得重复轮询。
-                processor.db.mark_processed(message["messageGuid"], account_id)
-                processor.db.mark_replied(message["messageGuid"], account_id)
-                logger.info("[%s] 已缓存分段，累计 %s 字",
-                            processor.account_name, assembler.pending_chars())
-                continue
-            message = dict(message, messageContent=assembled.text)
-
-            # 班牌互聊：#dym 内容 / ##pair dym / ##off，命中就不进 AI
-            if relay is not None:
-                outcome = relay.handle(
-                    account_id,
-                    assembled.text,
-                    message["messageGuid"],
-                    send_enabled=ai_send,
-                )
-                if outcome.handled:
-                    if outcome.reply and ai_send:
-                        for part in split_message(outcome.reply, 150):
-                            processor.api.send_message(part)
-                    processor.db.mark_processed(message["messageGuid"], account_id)
-                    processor.db.mark_replied(message["messageGuid"], account_id)
-                    logger.info(
-                        "[%s] 互聊指令已处理：%s",
-                        processor.account_name,
-                        outcome.reply or "已转发",
-                    )
-                    continue
-
-            reply = ai.reply_to(message, account_id=account_id)
-
-            logger.info("[%s] AI 回复: %s", processor.account_name, reply)
-
-            if ai_send:
-                replies = reply if isinstance(reply, list) else [reply]
-                parts = []
-                for item in replies:
-                    parts.extend(split_message(item, 150))
-
-                for index, part in enumerate(parts, start=1):
-                    logger.info("[%s] 发送第 %s/%s 条，共 %s 字",
-                                processor.account_name,
-                                index, len(parts), len(part))
-
-                    processor.api.send_message(part)
-
-                    if index < len(parts):
-                        time.sleep(1)
-
-                processor.db.mark_processed(message["messageGuid"], account_id)
-                processor.db.mark_replied(message["messageGuid"], account_id)
-
-                logger.info("[%s] AI 回复已发送", processor.account_name)
-            else:
-                logger.info("[%s] AI 发送开关已关闭，本次不会实际发送",
-                            processor.account_name)
-
-        except Exception as exc:
-            logger.exception("[%s] 处理消息失败: %s", processor.account_name, exc)
+        if worker is not None:
+            worker.enqueue(message, ai_send)
+        else:
+            process_message(poller, ai, ai_send, relay, message)
 
 
 LOCK_PATH = Path(__file__).with_name("bot.lock")
@@ -246,6 +356,25 @@ def main():
         },
         db_path=db.db_path,
     )
+    pollers_by_id = {
+        poller["processor"].account_id: poller for poller in pollers
+    }
+
+    def recall_handler(account_id: str, text: str) -> str:
+        poller = pollers_by_id.get(account_id) or primary
+        return handle_recall(
+            poller["processor"].api, db, account_id, text,
+        )
+
+    ai.recall_handler = recall_handler
+
+    # 每个账号启动独立的后台回复线程：主线程只负责轮询和定时任务，
+    # 慢查询（如 /xuekao 50~90 秒）不会阻塞其他账号或推送。
+    for poller in pollers:
+        worker = AccountWorker(poller, ai, relay)
+        poller["worker"] = worker
+        worker.start()
+
     ai.bridge.set_forwarder(primary_processor.api.send_message)
     ai.bridge.restore_active()
     WeChatWebhook(
@@ -255,6 +384,8 @@ def main():
         config.WECHAT_WEBHOOK_PORT,
         config.WECHAT_WEBHOOK_SECRET,
         config.WECHAT_WEBHOOK_KEYWORD,
+        config.SMS_WEBHOOK_SECRET,
+        config.SMS_WEBHOOK_KEYWORD,
     ).start()
     web_admin.start(ai, db, logger)
 
@@ -300,6 +431,10 @@ def main():
 
         except KeyboardInterrupt:
             logger.info("AI Chat Bot 已停止")
+            for poller in pollers:
+                worker = poller.get("worker")
+                if worker is not None:
+                    worker.stop()
             break
 
         except Exception as exc:
